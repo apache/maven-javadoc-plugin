@@ -35,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.apache.maven.RepositoryUtils;
 import org.apache.maven.artifact.Artifact;
@@ -96,6 +97,16 @@ public final class ResourceResolver {
             AbstractJavadocMojo.TEST_JAVADOC_RESOURCES_ATTACHMENT_CLASSIFIER);
 
     /**
+     * Same artifacts as the deprecated {@code MavenProject.getTestArtifacts()}: the project's resolved artifacts
+     * whose type is added to the classpath.
+     */
+    private static List<Artifact> classpathArtifacts(final MavenProject project) {
+        return project.getArtifacts().stream()
+                .filter(artifact -> artifact.getArtifactHandler().isAddedToClasspath())
+                .collect(Collectors.toList());
+    }
+
+    /**
      * @param config {@link SourceResolverConfig}
      * @return list of {@link JavadocBundle}.
      * @throws IOException {@link IOException}
@@ -110,7 +121,7 @@ public final class ResourceResolver {
             }
         }
 
-        final List<Artifact> artifacts = config.project().getTestArtifacts();
+        final List<Artifact> artifacts = classpathArtifacts(config.project());
 
         final List<Artifact> forResourceResolution = new ArrayList<>(artifacts.size());
         for (final Artifact artifact : artifacts) {
@@ -144,7 +155,7 @@ public final class ResourceResolver {
             }
         }
 
-        final List<Artifact> artifacts = config.project().getTestArtifacts();
+        final List<Artifact> artifacts = classpathArtifacts(config.project());
 
         for (final Artifact artifact : artifacts) {
             final String key = ArtifactUtils.key(artifact);
