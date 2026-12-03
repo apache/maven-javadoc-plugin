@@ -119,6 +119,7 @@ under the License.
     <!-- https://cwiki.apache.org/confluence/x/VIHOCg#MavenEcosystemCleanup-ResolverandMaven -->
     <plexus-java.version>1.7.0</plexus-java.version>
     <jetty.version>9.4.58.v20250814</jetty.version>
+    <commonsLang3Version>3.22.0</commonsLang3Version>
     <!-- for ITs -->
     <compilerPluginVersion>${version.maven-compiler-plugin}</compilerPluginVersion>
     <sourcePluginVersion>${version.maven-source-plugin}</sourcePluginVersion>
@@ -258,7 +259,7 @@ under the License.
     <dependency>
       <groupId>org.apache.commons</groupId>
       <artifactId>commons-lang3</artifactId>
-      <version>3.22.0</version>
+      <version>${commonsLang3Version}</version>
     </dependency>
     <dependency>
       <groupId>org.apache.httpcomponents.client5</groupId>
