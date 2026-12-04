@@ -853,7 +853,7 @@ class JavadocReportTest {
     @Test
     void testProxyWithDummy(JavadocReport mojo) throws Exception {
 
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         Settings settings = new Settings();
         Proxy proxy = new Proxy();
@@ -903,7 +903,7 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testRealProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // real proxy
         ProxyServer proxyServer = null;
@@ -963,7 +963,7 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testAuthProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // auth proxy
         Map<String, String> authentications = new HashMap<>();
