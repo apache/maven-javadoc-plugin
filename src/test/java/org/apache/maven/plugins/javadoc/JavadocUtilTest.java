@@ -625,6 +625,22 @@ class JavadocUtilTest {
                 .containsExactlyInAnyOrder("", "included-dir1", "included-dir2");
     }
 
+    @Test
+    void copyJavadocResourcesSkipsVcsIgnoreFiles(@TempDir Path tempDir) throws Exception {
+        Path input = tempDir.resolve("input");
+        Path docFiles = Files.createDirectories(input.resolve("test/doc-files"));
+        Files.write(docFiles.resolve("sample.gif"), new byte[] {1});
+        Files.write(docFiles.resolve(".gitignore"), new byte[] {1});
+        Files.write(docFiles.resolve(".cvsignore"), new byte[] {1});
+        Path output = Files.createDirectories(tempDir.resolve("output"));
+
+        JavadocUtil.copyJavadocResources(output.toFile(), input.toFile(), null);
+
+        assertThat(output.resolve("test/doc-files/sample.gif")).exists();
+        assertThat(output.resolve("test/doc-files/.gitignore")).doesNotExist();
+        assertThat(output.resolve("test/doc-files/.cvsignore")).doesNotExist();
+    }
+
     /**
      * Method to test pruneDirs()
      */
