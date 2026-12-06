@@ -291,6 +291,9 @@ public class JavadocUtil {
         }
 
         List<String> excludes = new ArrayList<>(Arrays.asList(FileUtils.getDefaultExcludes()));
+        // plexus-utils 4.1.0 no longer excludes these by default
+        excludes.add("**/.gitignore");
+        excludes.add("**/.cvsignore");
 
         if (excludedocfilessubdir != null && !excludedocfilessubdir.isEmpty()) {
             StringTokenizer st = new StringTokenizer(excludedocfilessubdir, ":");
