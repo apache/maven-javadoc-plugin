@@ -113,6 +113,9 @@ under the License.
   </distributionManagement>
 
   <properties>
+    <!-- 1.1.2 reads JDK 28 class files (ASM 9.11.1); drop with maven-parent 51 -->
+    <version.sisu-maven-plugin>1.1.2</version.sisu-maven-plugin>
+    <groovy5Version>5.1.4</groovy5Version>
     <mavenVersion>3.9.16</mavenVersion>
     <doxiaSitetoolsVersion>2.2.0</doxiaSitetoolsVersion>
     <resolverVersion>1.9.27</resolverVersion>
@@ -595,6 +598,51 @@ under the License.
           </plugins>
         </pluginManagement>
       </build>
+    </profile>
+    <!-- Groovy 4.0.x cannot read JDK 28 class files (GROOVY-12438); Groovy 5 needs Java 11 -->
+    <profile>
+      <id>groovy5</id>
+      <activation>
+        <jdk>[11,)</jdk>
+      </activation>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-invoker-plugin</artifactId>
+              <dependencies>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy</artifactId>
+                  <version>${groovy5Version}</version>
+                </dependency>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy-json</artifactId>
+                  <version>${groovy5Version}</version>
+                </dependency>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy-xml</artifactId>
+                  <version>${groovy5Version}</version>
+                </dependency>
+              </dependencies>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+      </build>
+    </profile>
+    <!-- JDK 28 disables ReflectionFactory.newConstructorForSerialization (JDK-8393262), which Objenesis
+         behind Mockito needs; drop once a released Objenesis has easymock/objenesis#555 -->
+    <profile>
+      <id>jdk28-objenesis</id>
+      <activation>
+        <jdk>[28,)</jdk>
+      </activation>
+      <properties>
+        <argLine>-Djdk.reflect.allowNonSerializableConstruction=true</argLine>
+      </properties>
     </profile>
   </profiles>
 </project>
