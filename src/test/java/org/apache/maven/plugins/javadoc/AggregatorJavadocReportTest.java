@@ -22,8 +22,10 @@ import javax.inject.Inject;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
+import java.nio.file.Files;
 import java.util.Locale;
 
 import org.apache.maven.api.plugin.testing.Basedir;
@@ -66,7 +68,8 @@ public class AggregatorJavadocReportTest {
     private static String readFile(File file) throws IOException {
         StringBuilder str = new StringBuilder((int) file.length());
 
-        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+        try (BufferedReader in = new BufferedReader(
+                new InputStreamReader(Files.newInputStream(file.toPath()), Charset.defaultCharset()))) {
 
             for (String strTmp; (strTmp = in.readLine()) != null; ) {
                 str.append(LINE_SEPARATOR);
