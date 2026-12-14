@@ -39,6 +39,9 @@ updates:
       # Maven 3 so use SLF4J 1.7.x
       - dependency-name: "org.slf4j:*"
         versions: [">= 2.0.0"]
+      # Groovy 6 requires Java 17; the groovy5 profile runs ITs from JDK 11.
+      - dependency-name: "org.apache.groovy:*"
+        versions: [">= 6.0.0"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
