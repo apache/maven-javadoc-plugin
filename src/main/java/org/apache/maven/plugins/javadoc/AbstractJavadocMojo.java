@@ -2303,11 +2303,34 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     }
 
     /**
+     * Returns the resolved artifacts of the direct dependencies of the given project, in declaration order.
+     * Replaces the deprecated {@code MavenProject.getDependencyArtifacts()}.
+     */
+    private static Set<Artifact> getDirectDependencyArtifacts(MavenProject mavenProject) {
+        Set<Artifact> resolved = mavenProject.getArtifacts();
+        if (resolved == null || resolved.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Map<String, Artifact> byKey = new HashMap<>();
+        for (Artifact artifact : resolved) {
+            byKey.put(artifact.getDependencyConflictId(), artifact);
+        }
+        Set<Artifact> result = new LinkedHashSet<>();
+        for (Dependency dependency : mavenProject.getDependencies()) {
+            Artifact artifact = byKey.get(dependency.getManagementKey());
+            if (artifact != null) {
+                result.add(artifact);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Returns an ArtifactFilter that only includes direct dependencies of this project
      * (verified via groupId and artifactId).
      */
     private TransformableFilter createDependencyArtifactFilter() {
-        Set<Artifact> dependencyArtifacts = project.getDependencyArtifacts();
+        Set<Artifact> dependencyArtifacts = getDirectDependencyArtifacts(project);
 
         List<String> artifactPatterns = new ArrayList<>(dependencyArtifacts.size());
         for (Artifact artifact : dependencyArtifacts) {
@@ -5311,7 +5334,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         getLog().debug("Trying to add links for modules...");
 
         Set<String> dependencyArtifactIds = new HashSet<>();
-        final Set<Artifact> dependencyArtifacts = project.getDependencyArtifacts();
+        final Set<Artifact> dependencyArtifacts = getDirectDependencyArtifacts(project);
         for (Artifact artifact : dependencyArtifacts) {
             // test-scoped modules can only be referenced from test Javadoc
             if (isTest() || !Artifact.SCOPE_TEST.equals(artifact.getScope())) {
@@ -5418,10 +5441,10 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         final Set<Artifact> dependencies = new LinkedHashSet<>();
         if (isAggregator()) {
             for (MavenProject reactorProject : reactorProjects) {
-                dependencies.addAll(reactorProject.getDependencyArtifacts());
+                dependencies.addAll(getDirectDependencyArtifacts(reactorProject));
             }
         } else {
-            dependencies.addAll(project.getDependencyArtifacts());
+            dependencies.addAll(getDirectDependencyArtifacts(project));
         }
         for (Artifact artifact : dependencies) {
             if (artifact.getFile() == null || !artifact.getFile().exists()) {
