@@ -4158,16 +4158,16 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      */
     private void addCommandLinePackages(List<String> cmd, File javadocOutputDirectory, Collection<String> packageNames)
             throws MavenReportException {
-        File packagesFile = new File(javadocOutputDirectory, PACKAGES_FILE_NAME);
+        Path packagesFile = javadocOutputDirectory.toPath().resolve(PACKAGES_FILE_NAME);
 
         try {
             Files.write(
-                    packagesFile.toPath(),
+                    packagesFile,
                     StringUtils.join(packageNames.iterator(), System.lineSeparator())
                             .getBytes(EncodingUtils.getExpectedEncoding()));
         } catch (IOException e) {
             throw new MavenReportException(
-                    "Unable to write '" + packagesFile.getName() + "' temporary file for command execution", e);
+                    "Unable to write '" + packagesFile.getFileName() + "' temporary file for command execution", e);
         }
 
         cmd.add("@" + PACKAGES_FILE_NAME);
@@ -5350,12 +5350,11 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                             + p.getId() + "'. Trying to invoke it...");
                 }
 
-                File invokerDir = new File(project.getBuild().getDirectory(), "invoker");
-                invokerDir.mkdirs();
-                File invokerLogFile;
+                Path invokerDir = new File(project.getBuild().getDirectory(), "invoker").toPath();
+                Path invokerLogFile;
                 try {
-                    invokerLogFile = Files.createTempFile(invokerDir.toPath(), "maven-javadoc-plugin", ".txt")
-                            .toFile();
+                    Files.createDirectories(invokerDir);
+                    invokerLogFile = Files.createTempFile(invokerDir, "maven-javadoc-plugin", ".txt");
                 } catch (IOException e) {
                     throw new MavenReportException("Unable to create the invoker log file in " + invokerDir, e);
                 }
@@ -5366,7 +5365,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                             p.getFile(),
                             Collections.singletonList(javadocGoal),
                             null,
-                            invokerLogFile,
+                            invokerLogFile.toFile(),
                             session.getRequest().getGlobalSettingsFile(),
                             session.getRequest().getUserSettingsFile(),
                             session.getRequest().getGlobalToolchainsFile(),
@@ -5376,7 +5375,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
                     try {
                         String invokerLogContent =
-                                new String(Files.readAllBytes(invokerLogFile.toPath()), StandardCharsets.UTF_8);
+                                new String(Files.readAllBytes(invokerLogFile), StandardCharsets.UTF_8);
                         // TODO: Why are we only interested in cases where the JVM won't start?
                         // probably we should throw an error in all cases
                         // [MJAVADOC-275][jdcasey] I changed the logic here to only throw an error WHEN
@@ -5720,17 +5719,19 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @since 2.6
      */
     private void writeDebugJavadocScript(String cmdLine, File javadocOutputDirectory) {
-        File commandLineFile = new File(javadocOutputDirectory, DEBUG_JAVADOC_SCRIPT_NAME);
-        commandLineFile.getParentFile().mkdirs();
+        Path commandLineFile = javadocOutputDirectory.toPath().resolve(DEBUG_JAVADOC_SCRIPT_NAME);
 
         try {
-            Files.write(commandLineFile.toPath(), cmdLine.getBytes(StandardCharsets.UTF_8));
+            Files.createDirectories(commandLineFile.getParent());
+            Files.write(commandLineFile, cmdLine.getBytes(StandardCharsets.UTF_8));
 
             if (!SystemUtils.IS_OS_WINDOWS) {
-                Runtime.getRuntime().exec(new String[] {"chmod", "a+x", commandLineFile.getAbsolutePath()});
+                Runtime.getRuntime().exec(new String[] {
+                    "chmod", "a+x", commandLineFile.toAbsolutePath().toString()
+                });
             }
         } catch (IOException e) {
-            logError("Unable to write '" + commandLineFile.getName() + "' debug script file", e);
+            logError("Unable to write '" + commandLineFile.getFileName() + "' debug script file", e);
         }
     }
 
