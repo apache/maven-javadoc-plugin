@@ -117,9 +117,6 @@ import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.codehaus.plexus.util.FileUtils;
-import org.codehaus.plexus.util.cli.CommandLineException;
-import org.codehaus.plexus.util.cli.CommandLineUtils;
-import org.codehaus.plexus.util.cli.Commandline;
 import org.codehaus.plexus.util.xml.XmlStreamWriter;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.RepositorySystem;
@@ -1933,10 +1930,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         // Create command line for Javadoc
         // ----------------------------------------------------------------------
 
-        Commandline cmd = new Commandline();
-        cmd.getShell().setQuotedArgumentsEnabled(false); // for Javadoc JVM args
-        cmd.setWorkingDirectory(javadocOutputDirectory.getAbsolutePath());
-        cmd.setExecutable(jExecutable);
+        List<String> cmd = new ArrayList<>();
+        cmd.add(jExecutable);
 
         // ----------------------------------------------------------------------
         // Wrap Javadoc JVM args
@@ -1947,17 +1942,19 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         addProxyArg(cmd);
 
         if (forceRootLocale) {
-            cmd.createArg().setValue("-J-Duser.language=");
-            cmd.createArg().setValue("-J-Duser.country=");
+            cmd.add("-J-Duser.language=");
+            cmd.add("-J-Duser.country=");
         }
 
         if (additionalJOption != null && !additionalJOption.isEmpty()) {
-            cmd.createArg().setValue(additionalJOption);
+            cmd.add(additionalJOption);
         }
 
         if (additionalJOptions != null && additionalJOptions.length != 0) {
             for (String jo : additionalJOptions) {
-                cmd.createArg().setValue(jo);
+                if (jo != null) {
+                    cmd.add(jo);
+                }
             }
         }
 
@@ -2050,8 +2047,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         // [MJAVADOC-336] Use File.delete() instead of File.deleteOnExit() to
         // prevent these files from making their way into archives.
         if (!debug) {
-            for (int i = 0; i < cmd.getArguments().length; i++) {
-                String arg = cmd.getArguments()[i].trim();
+            for (String cmdArg : cmd.subList(1, cmd.size())) {
+                String arg = cmdArg.trim();
 
                 if (!arg.startsWith("@")) {
                     continue;
@@ -3310,10 +3307,10 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @param memory the JVM memory value to be set
      * @see JavadocUtil#parseJavadocMemory(String)
      */
-    private void addMemoryArg(Commandline cmd, String arg, String memory) {
+    private void addMemoryArg(List<String> cmd, String arg, String memory) {
         if (memory != null && !memory.isEmpty()) {
             try {
-                cmd.createArg().setValue("-J" + arg + JavadocUtil.parseJavadocMemory(memory));
+                cmd.add("-J" + arg + JavadocUtil.parseJavadocMemory(memory));
             } catch (IllegalArgumentException e) {
                 if (getLog().isErrorEnabled()) {
                     getLog().error("Malformed memory pattern for '" + arg + memory + "'. Ignore this option.");
@@ -3327,7 +3324,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *
      * @param cmd the command line execution object where the argument will be added
      */
-    private void addProxyArg(Commandline cmd) {
+    private void addProxyArg(List<String> cmd) {
         if (settings == null || settings.getProxies().isEmpty()) {
             return;
         }
@@ -3347,16 +3344,15 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         if (activeProxies.containsKey("https")) {
             Proxy httpsProxy = activeProxies.get("https");
             if (httpsProxy.getHost() != null && !httpsProxy.getHost().isEmpty()) {
-                cmd.createArg().setValue("-J-Dhttps.proxyHost=" + httpsProxy.getHost());
-                cmd.createArg().setValue("-J-Dhttps.proxyPort=" + httpsProxy.getPort());
+                cmd.add("-J-Dhttps.proxyHost=" + httpsProxy.getHost());
+                cmd.add("-J-Dhttps.proxyPort=" + httpsProxy.getPort());
 
                 if ((httpsProxy.getNonProxyHosts() != null
                                 && !httpsProxy.getNonProxyHosts().isEmpty())
                         && (!activeProxies.containsKey("http")
                                 || StringUtils.isEmpty(activeProxies.get("http").getNonProxyHosts()))) {
-                    cmd.createArg()
-                            .setValue("-J-Dhttp.nonProxyHosts=\""
-                                    + httpsProxy.getNonProxyHosts().replace("|", "^|") + "\"");
+                    cmd.add("-J-Dhttp.nonProxyHosts=\""
+                            + httpsProxy.getNonProxyHosts().replace("|", "^|") + "\"");
                 }
             }
         }
@@ -3364,19 +3360,18 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         if (activeProxies.containsKey("http")) {
             Proxy httpProxy = activeProxies.get("http");
             if (httpProxy.getHost() != null && !httpProxy.getHost().isEmpty()) {
-                cmd.createArg().setValue("-J-Dhttp.proxyHost=" + httpProxy.getHost());
-                cmd.createArg().setValue("-J-Dhttp.proxyPort=" + httpProxy.getPort());
+                cmd.add("-J-Dhttp.proxyHost=" + httpProxy.getHost());
+                cmd.add("-J-Dhttp.proxyPort=" + httpProxy.getPort());
 
                 if (!activeProxies.containsKey("https")) {
-                    cmd.createArg().setValue("-J-Dhttps.proxyHost=" + httpProxy.getHost());
-                    cmd.createArg().setValue("-J-Dhttps.proxyPort=" + httpProxy.getPort());
+                    cmd.add("-J-Dhttps.proxyHost=" + httpProxy.getHost());
+                    cmd.add("-J-Dhttps.proxyPort=" + httpProxy.getPort());
                 }
 
                 if (httpProxy.getNonProxyHosts() != null
                         && !httpProxy.getNonProxyHosts().isEmpty()) {
-                    cmd.createArg()
-                            .setValue("-J-Dhttp.nonProxyHosts=\""
-                                    + httpProxy.getNonProxyHosts().replace("|", "^|") + "\"");
+                    cmd.add("-J-Dhttp.nonProxyHosts=\""
+                            + httpProxy.getNonProxyHosts().replace("|", "^|") + "\"");
                 }
             }
         }
@@ -3479,8 +3474,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         // Try to find javadocExe from JAVA_HOME environment variable
         // ----------------------------------------------------------------------
         if (!javadocExe.exists() || !javadocExe.isFile()) {
-            Properties env = CommandLineUtils.getSystemEnvVars();
-            String javaHome = env.getProperty("JAVA_HOME");
+            String javaHome = System.getenv("JAVA_HOME");
             if (javaHome == null || javaHome.isEmpty()) {
                 throw new IOException("The environment variable JAVA_HOME is not correctly set.");
             }
@@ -3513,7 +3507,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         JavaVersion jVersion;
         try {
             jVersion = JavadocUtil.getJavadocVersion(jExecutable);
-        } catch (IOException | CommandLineException | IllegalArgumentException e) {
+        } catch (IOException | IllegalArgumentException e) {
             if (getLog().isWarnEnabled()) {
                 getLog().warn("Unable to find the javadoc version: " + e.getMessage());
                 getLog().warn("Using the Java version instead of, i.e. " + JAVA_VERSION);
@@ -4088,7 +4082,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *      Reference Guide, Command line argument files</a>
      * @see #OPTIONS_FILE_NAME
      */
-    private void addCommandLineOptions(Commandline cmd, List<String> arguments, File javadocOutputDirectory)
+    private void addCommandLineOptions(List<String> cmd, List<String> arguments, File javadocOutputDirectory)
             throws MavenReportException {
         File optionsFile = new File(javadocOutputDirectory, OPTIONS_FILE_NAME);
 
@@ -4102,7 +4096,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     "Unable to write '" + optionsFile.getName() + "' temporary file for command execution", e);
         }
 
-        cmd.createArg().setValue("@" + OPTIONS_FILE_NAME);
+        cmd.add("@" + OPTIONS_FILE_NAME);
     }
 
     /**
@@ -4123,11 +4117,11 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @see #ARGFILE_FILE_NAME
      * @see #FILES_FILE_NAME
      */
-    private void addCommandLineArgFile(Commandline cmd, File javadocOutputDirectory, List<String> files)
+    private void addCommandLineArgFile(List<String> cmd, File javadocOutputDirectory, List<String> files)
             throws MavenReportException {
         File argfileFile;
         argfileFile = new File(javadocOutputDirectory, ARGFILE_FILE_NAME);
-        cmd.createArg().setValue("@" + ARGFILE_FILE_NAME);
+        cmd.add("@" + ARGFILE_FILE_NAME);
 
         List<String> quotedFiles = new ArrayList<>(files.size());
         for (String file : files) {
@@ -4154,7 +4148,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *      Reference Guide, Command line argument files</a>
      * @see #PACKAGES_FILE_NAME
      */
-    private void addCommandLinePackages(Commandline cmd, File javadocOutputDirectory, Collection<String> packageNames)
+    private void addCommandLinePackages(List<String> cmd, File javadocOutputDirectory, Collection<String> packageNames)
             throws MavenReportException {
         File packagesFile = new File(javadocOutputDirectory, PACKAGES_FILE_NAME);
 
@@ -4168,7 +4162,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     "Unable to write '" + packagesFile.getName() + "' temporary file for command execution", e);
         }
 
-        cmd.createArg().setValue("@" + PACKAGES_FILE_NAME);
+        cmd.add("@" + PACKAGES_FILE_NAME);
     }
 
     /**
@@ -4936,11 +4930,12 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @param javadocOutputDirectory not null
      * @throws MavenReportException if any errors occur
      */
-    private void executeJavadocCommandLine(Commandline cmd, File javadocOutputDirectory) throws MavenReportException {
+    private void executeJavadocCommandLine(List<String> cmd, File javadocOutputDirectory) throws MavenReportException {
         if (staleDataPath != null) {
-            if (!isUpToDate(cmd)) {
+            List<String> args = cmd.subList(1, cmd.size());
+            if (!isUpToDate(javadocOutputDirectory, args)) {
                 doExecuteJavadocCommandLine(cmd, javadocOutputDirectory);
-                StaleHelper.writeStaleData(cmd, staleDataPath.toPath());
+                StaleHelper.writeStaleData(javadocOutputDirectory.toPath(), args, staleDataPath.toPath());
             }
         } else {
             doExecuteJavadocCommandLine(cmd, javadocOutputDirectory);
@@ -4950,13 +4945,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     /**
      * Check if the javadoc is uptodate or not
      *
-     * @param cmd                    not null
+     * @param javadocOutputDirectory the working directory of the javadoc command
+     * @param args                   the arguments of the javadoc command, without the executable
      * @return <code>true</code> is the javadoc is uptodate, <code>false</code> otherwise
      * @throws MavenReportException  if any error occur
      */
-    private boolean isUpToDate(Commandline cmd) throws MavenReportException {
+    private boolean isUpToDate(File javadocOutputDirectory, List<String> args) throws MavenReportException {
         try {
-            List<String> curdata = StaleHelper.getStaleData(cmd);
+            List<String> curdata = StaleHelper.getStaleData(javadocOutputDirectory.toPath(), args);
             Path cacheData = staleDataPath.toPath();
             List<String> prvdata;
             if (Files.isRegularFile(cacheData)) {
@@ -5000,92 +4996,94 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @param javadocOutputDirectory not null
      * @throws MavenReportException if any errors occur
      */
-    private void doExecuteJavadocCommandLine(Commandline cmd, File javadocOutputDirectory) throws MavenReportException {
+    private void doExecuteJavadocCommandLine(List<String> cmd, File javadocOutputDirectory)
+            throws MavenReportException {
         if (getLog().isDebugEnabled()) {
             // no quoted arguments
-            getLog().debug(CommandLineUtils.toString(cmd.getCommandline()).replaceAll("'", ""));
+            getLog().debug(JavadocUtil.toCommandLineString(cmd).replaceAll("'", ""));
         }
 
         String cmdLine = null;
         if (debug) {
-            cmdLine = CommandLineUtils.toString(cmd.getCommandline()).replaceAll("'", "");
+            cmdLine = JavadocUtil.toCommandLineString(cmd).replaceAll("'", "");
 
             writeDebugJavadocScript(cmdLine, javadocOutputDirectory);
         }
 
-        CommandLineUtils.StringStreamConsumer err = new JavadocUtil.JavadocOutputStreamConsumer();
-        CommandLineUtils.StringStreamConsumer out = new JavadocUtil.JavadocOutputStreamConsumer();
+        JavadocUtil.ProcessResult result;
         try {
-            int exitCode = CommandLineUtils.executeCommandLine(cmd, out, err);
+            result = JavadocUtil.execute(cmd, javadocOutputDirectory.toPath());
+        } catch (IOException e) {
+            throw new MavenReportException("Unable to execute javadoc command: " + e.getMessage(), e);
+        }
+        int exitCode = result.getExitCode();
+        String errOutput = result.getErr();
 
-            String output = out.getOutput() == null || out.getOutput().isEmpty()
-                    ? null
-                    : '\n' + out.getOutput().trim();
+        String output = result.getOut() == null || result.getOut().isEmpty()
+                ? null
+                : '\n' + result.getOut().trim();
 
-            if (exitCode != 0) {
-                if (cmdLine == null) {
-                    cmdLine = CommandLineUtils.toString(cmd.getCommandline()).replaceAll("'", "");
-                }
-                writeDebugJavadocScript(cmdLine, javadocOutputDirectory);
+        if (exitCode != 0) {
+            if (cmdLine == null) {
+                cmdLine = JavadocUtil.toCommandLineString(cmd).replaceAll("'", "");
+            }
+            writeDebugJavadocScript(cmdLine, javadocOutputDirectory);
 
-                if ((output != null && !output.isEmpty())
-                        && (err.getOutput() == null || err.getOutput().isEmpty())
-                        && isJavadocVMInitError(output)) {
-                    throw new MavenReportException(output + '\n' + '\n' + JavadocUtil.ERROR_INIT_VM + '\n'
-                            + "Or, try to reduce the Java heap size for the Javadoc goal using "
-                            + "-Dminmemory=<size> and -Dmaxmemory=<size>." + '\n' + '\n' + "Command line was: "
-                            + cmdLine
-                            + '\n' + '\n' + "Refer to the generated Javadoc files in '" + javadocOutputDirectory
-                            + "' dir.\n");
-                }
-
-                if (output != null && !output.isEmpty()) {
-                    getLog().info(output);
-                }
-
-                StringBuilder msg = new StringBuilder("\nExit code: ");
-                msg.append(exitCode);
-                if (err.getOutput() != null && !err.getOutput().isEmpty()) {
-                    // parse stderr, log informational output, add all other to exception message
-                    List<String> nonInfoLines = new ArrayList<>();
-                    for (String str : err.getOutput().split("\\R")) {
-                        if (isInformationalOutput(str)) {
-                            getLog().debug(str);
-                        } else {
-                            nonInfoLines.add(str);
-                        }
-                    }
-                    if (!nonInfoLines.isEmpty()) {
-                        msg.append('\n'); // new line between exit code and warnings/errors
-                        msg.append(String.join("\n", nonInfoLines));
-                    }
-                }
-                msg.append('\n');
-                msg.append("Command line was: ").append(cmdLine).append('\n').append('\n');
-
-                msg.append("Refer to the generated Javadoc files in '")
-                        .append(javadocOutputDirectory)
-                        .append("' dir.\n");
-
-                throw new MavenReportException(msg.toString());
+            if ((output != null && !output.isEmpty())
+                    && (errOutput == null || errOutput.isEmpty())
+                    && isJavadocVMInitError(output)) {
+                throw new MavenReportException(output + '\n' + '\n' + JavadocUtil.ERROR_INIT_VM + '\n'
+                        + "Or, try to reduce the Java heap size for the Javadoc goal using "
+                        + "-Dminmemory=<size> and -Dmaxmemory=<size>." + '\n' + '\n' + "Command line was: "
+                        + cmdLine
+                        + '\n' + '\n' + "Refer to the generated Javadoc files in '" + javadocOutputDirectory
+                        + "' dir.\n");
             }
 
             if (output != null && !output.isEmpty()) {
                 getLog().info(output);
             }
-        } catch (CommandLineException e) {
-            throw new MavenReportException("Unable to execute javadoc command: " + e.getMessage(), e);
+
+            StringBuilder msg = new StringBuilder("\nExit code: ");
+            msg.append(exitCode);
+            if (errOutput != null && !errOutput.isEmpty()) {
+                // parse stderr, log informational output, add all other to exception message
+                List<String> nonInfoLines = new ArrayList<>();
+                for (String str : errOutput.split("\\R")) {
+                    if (isInformationalOutput(str)) {
+                        getLog().debug(str);
+                    } else {
+                        nonInfoLines.add(str);
+                    }
+                }
+                if (!nonInfoLines.isEmpty()) {
+                    msg.append('\n'); // new line between exit code and warnings/errors
+                    msg.append(String.join("\n", nonInfoLines));
+                }
+            }
+            msg.append('\n');
+            msg.append("Command line was: ").append(cmdLine).append('\n').append('\n');
+
+            msg.append("Refer to the generated Javadoc files in '")
+                    .append(javadocOutputDirectory)
+                    .append("' dir.\n");
+
+            throw new MavenReportException(msg.toString());
+        }
+
+        if (output != null && !output.isEmpty()) {
+            getLog().info(output);
         }
 
         // ----------------------------------------------------------------------
         // Handle Javadoc warnings
         // ----------------------------------------------------------------------
 
-        if (containsWarnings(err.getOutput())) {
+        if (containsWarnings(errOutput)) {
             if (getLog().isWarnEnabled()) {
                 getLog().warn("Javadoc Warnings");
 
-                StringTokenizer token = new StringTokenizer(err.getOutput(), "\n");
+                StringTokenizer token = new StringTokenizer(errOutput, "\n");
                 while (token.hasMoreTokens()) {
                     String current = token.nextToken().trim();
 
@@ -5696,7 +5694,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *
      * @param cmdLine                the current command line as string, not null.
      * @param javadocOutputDirectory the output dir, not null.
-     * @see #executeJavadocCommandLine(Commandline, File)
+     * @see #executeJavadocCommandLine(List, File)
      * @since 2.6
      */
     private void writeDebugJavadocScript(String cmdLine, File javadocOutputDirectory) {
@@ -5719,7 +5717,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *
      * @param output the command line output, not null.
      * @return <code>true</code> if Javadoc output command line contains Javadoc word, <code>false</code> otherwise.
-     * @see #executeJavadocCommandLine(Commandline, File)
+     * @see #executeJavadocCommandLine(List, File)
      * @since 2.6.1
      */
     private boolean isJavadocVMInitError(String output) {

@@ -859,4 +859,31 @@ class JavadocUtilTest {
         assertEquals("17", JavadocUtil.toReleaseArgument("17"));
         assertEquals("1.10", JavadocUtil.toReleaseArgument("1.10"));
     }
+
+    @Test
+    void toCommandLineStringQuotesArgumentsWithSpacesOrDoubleQuotes() {
+        assertEquals("javadoc @options", JavadocUtil.toCommandLineString(Arrays.asList("javadoc", "@options")));
+        assertEquals(
+                "\"C:\\Program Files\\jdk\\bin\\javadoc.exe\" -J-Xmx1g",
+                JavadocUtil.toCommandLineString(Arrays.asList("C:\\Program Files\\jdk\\bin\\javadoc.exe", "-J-Xmx1g")));
+        assertEquals("\"a\\\"b\"", JavadocUtil.toCommandLineString(Collections.singletonList("a\"b")));
+        assertEquals("\"a b\"", JavadocUtil.toCommandLineString(Collections.singletonList("\"a b\"")));
+        assertEquals("it's \"'x y'\"", JavadocUtil.toCommandLineString(Arrays.asList("it's", "'x y'")));
+        assertEquals(" a", JavadocUtil.toCommandLineString(Arrays.asList("", "a")));
+    }
+
+    @Test
+    void executeReturnsExitCodeAndOutput(@TempDir Path workingDirectory) throws IOException {
+        String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+
+        JavadocUtil.ProcessResult version = JavadocUtil.execute(Arrays.asList(java, "-version"), workingDirectory);
+        assertEquals(0, version.getExitCode());
+        assertThat(version.getErr()).contains("version").endsWith(System.lineSeparator());
+        assertThat(version.getOut()).isEmpty();
+
+        JavadocUtil.ProcessResult missingClass = JavadocUtil.execute(
+                Arrays.asList(java, "-cp", workingDirectory.toString(), "NoSuchMainClass"), workingDirectory);
+        assertEquals(1, missingClass.getExitCode());
+        assertThat(missingClass.getErr()).contains("NoSuchMainClass");
+    }
 }
