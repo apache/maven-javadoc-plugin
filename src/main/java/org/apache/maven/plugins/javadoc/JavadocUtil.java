@@ -26,6 +26,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
@@ -101,9 +102,6 @@ import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
 import org.codehaus.plexus.util.DirectoryScanner;
 import org.codehaus.plexus.util.FileUtils;
-import org.codehaus.plexus.util.cli.CommandLineException;
-import org.codehaus.plexus.util.cli.CommandLineUtils;
-import org.codehaus.plexus.util.cli.Commandline;
 
 /**
  * Set of utilities methods for Javadoc.
@@ -456,39 +454,31 @@ public class JavadocUtil {
      *
      * @param javadocExe not null file
      * @return the javadoc version as float
-     * @throws IOException if javadocExe is null, doesn't exist or is not a file
-     * @throws CommandLineException if any
+     * @throws IOException if javadocExe is null, doesn't exist or is not a file, or if it cannot be run
      * @throws IllegalArgumentException if no output was found in the command line
      * @throws PatternSyntaxException if the output contains a syntax error in the regular-expression pattern.
      * @see #extractJavadocVersion(String)
      */
-    protected static JavaVersion getJavadocVersion(File javadocExe)
-            throws IOException, CommandLineException, IllegalArgumentException {
+    protected static JavaVersion getJavadocVersion(File javadocExe) throws IOException, IllegalArgumentException {
         if ((javadocExe == null) || (!javadocExe.exists()) || (!javadocExe.isFile())) {
             throw new IOException("The javadoc executable '" + javadocExe + "' doesn't exist or is not a file. ");
         }
 
-        Commandline cmd = new Commandline();
-        cmd.setExecutable(javadocExe.getAbsolutePath());
-        cmd.setWorkingDirectory(javadocExe.getParentFile());
-        cmd.createArg().setValue("-J-version");
+        List<String> cmd = Arrays.asList(javadocExe.getAbsolutePath(), "-J-version");
+        ProcessResult result = execute(cmd, javadocExe.getParentFile().toPath());
 
-        CommandLineUtils.StringStreamConsumer out = new JavadocOutputStreamConsumer();
-        CommandLineUtils.StringStreamConsumer err = new JavadocOutputStreamConsumer();
-
-        int exitCode = CommandLineUtils.executeCommandLine(cmd, out, err);
-        String errOutput = err.getOutput(); // non-null
-        if (exitCode != 0) {
-            StringBuilder msg = new StringBuilder("Exit code: " + exitCode + " - " + errOutput);
+        String errOutput = result.getErr();
+        if (result.getExitCode() != 0) {
+            StringBuilder msg = new StringBuilder("Exit code: " + result.getExitCode() + " - " + errOutput);
             msg.append('\n');
-            msg.append("Command line was:").append(CommandLineUtils.toString(cmd.getCommandline()));
-            throw new CommandLineException(msg.toString());
+            msg.append("Command line was:").append(toCommandLineString(cmd));
+            throw new IOException(msg.toString());
         }
 
         if (!errOutput.isEmpty()) {
             return JavaVersion.parse(extractJavadocVersion(errOutput));
         } else {
-            String outOutput = out.getOutput(); // non-null
+            String outOutput = result.getOut();
             if (!outOutput.isEmpty()) {
                 return JavaVersion.parse(extractJavadocVersion(outOutput));
             }
@@ -1109,7 +1099,7 @@ public class JavadocUtil {
      * @since 2.6
      */
     private static String getMavenOpts(Log log) {
-        return CommandLineUtils.getSystemEnvVars().getProperty("MAVEN_OPTS");
+        return System.getenv("MAVEN_OPTS");
     }
 
     /**
@@ -1122,7 +1112,7 @@ public class JavadocUtil {
     private static File getJavaHome(Log log) {
         File javaHome = null;
 
-        String javaHomeValue = CommandLineUtils.getSystemEnvVars().getProperty("JAVA_HOME");
+        String javaHomeValue = System.getenv("JAVA_HOME");
 
         // if maven.home is set, we can assume JAVA_HOME must be used for testing
         if (System.getProperty("maven.home") == null || javaHomeValue == null) {
@@ -1154,7 +1144,7 @@ public class JavadocUtil {
      * @since 2.6
      */
     private static String getJavaOpts(Log log) {
-        return CommandLineUtils.getSystemEnvVars().getProperty("JAVA_OPTS");
+        return System.getenv("JAVA_OPTS");
     }
 
     /**
@@ -1238,18 +1228,147 @@ public class JavadocUtil {
     }
 
     /**
-     * Ignores line like 'Picked up JAVA_TOOL_OPTIONS: ...' as can happen on CI servers.
-     *
-     * @author Robert Scholte
-     * @since 3.0.1
+     * The exit code and the output of a finished process.
      */
-    protected static class JavadocOutputStreamConsumer extends CommandLineUtils.StringStreamConsumer {
-        @Override
-        public void consumeLine(String line) {
-            if (!line.startsWith("Picked up ")) {
-                super.consumeLine(line);
+    static final class ProcessResult {
+        private final int exitCode;
+
+        private final String out;
+
+        private final String err;
+
+        ProcessResult(int exitCode, String out, String err) {
+            this.exitCode = exitCode;
+            this.out = out;
+            this.err = err;
+        }
+
+        int getExitCode() {
+            return exitCode;
+        }
+
+        /**
+         * @return the standard output, each line followed by the line separator; never null
+         */
+        String getOut() {
+            return out;
+        }
+
+        /**
+         * @return the standard error, each line followed by the line separator; never null
+         */
+        String getErr() {
+            return err;
+        }
+    }
+
+    /**
+     * Runs a command and waits for it to finish. The process inherits this JVM's environment and is destroyed if
+     * this JVM exits first.
+     *
+     * @param command the executable followed by its arguments, each passed to the process as one argument
+     * @param workingDirectory the working directory of the process
+     * @return the exit code and the output
+     * @throws IOException if the process cannot be started or its output cannot be read
+     */
+    static ProcessResult execute(List<String> command, Path workingDirectory) throws IOException {
+        Process process =
+                new ProcessBuilder(command).directory(workingDirectory.toFile()).start();
+        Thread destroyOnExit = new Thread(process::destroy, "javadoc process shutdown hook");
+        Runtime.getRuntime().addShutdownHook(destroyOnExit);
+        try {
+            OutputReader out = new OutputReader(process.getInputStream(), "javadoc stdout reader");
+            OutputReader err = new OutputReader(process.getErrorStream(), "javadoc stderr reader");
+            out.start();
+            err.start();
+            int exitCode = process.waitFor();
+            return new ProcessResult(exitCode, out.getOutput(), err.getOutput());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while waiting for " + command.get(0));
+        } finally {
+            process.destroy();
+            try {
+                Runtime.getRuntime().removeShutdownHook(destroyOnExit);
+            } catch (IllegalStateException e) {
+                // this JVM is shutting down, and the hook destroys the process
             }
         }
+    }
+
+    /**
+     * Reads a process stream to its end on its own thread.
+     */
+    private static final class OutputReader extends Thread {
+        private final InputStream in;
+
+        private final StringBuilder output = new StringBuilder();
+
+        private IOException failure;
+
+        OutputReader(InputStream in, String name) {
+            super(name);
+            this.in = in;
+            setDaemon(true);
+        }
+
+        @Override
+        public void run() {
+            try {
+                readLines(in, output);
+            } catch (IOException e) {
+                failure = e;
+            }
+        }
+
+        /**
+         * @return every line read, each followed by the line separator
+         * @throws IOException if the stream could not be read
+         * @throws InterruptedException if interrupted while waiting for the end of the stream
+         */
+        String getOutput() throws IOException, InterruptedException {
+            join();
+            if (failure != null) {
+                throw failure;
+            }
+            return output.toString();
+        }
+    }
+
+    /**
+     * Appends each line, followed by the line separator, except lines like 'Picked up JAVA_TOOL_OPTIONS: ...' as can
+     * happen on CI servers.
+     */
+    private static void readLines(InputStream in, StringBuilder output) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, Charset.defaultCharset()))) {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                if (!line.startsWith("Picked up ")) {
+                    output.append(line).append(System.lineSeparator());
+                }
+            }
+        }
+    }
+
+    /**
+     * Formats a command for logs and the debug script: an argument that contains a space or a double quote is
+     * wrapped in double quotes, with its double quotes escaped, unless it already starts and ends with one.
+     *
+     * @param command the executable followed by its arguments
+     * @return the command as one line
+     */
+    static String toCommandLineString(List<String> command) {
+        return command.stream().map(JavadocUtil::quoteForCommandLine).collect(Collectors.joining(" "));
+    }
+
+    private static String quoteForCommandLine(String argument) {
+        if (argument.startsWith("\"") && argument.endsWith("\"")) {
+            return argument;
+        }
+        String escaped = argument.replace("\"", "\\\"");
+        if (!escaped.equals(argument) || argument.indexOf(' ') >= 0) {
+            return '"' + escaped + '"';
+        }
+        return argument;
     }
 
     static List<String> toList(String src) {
