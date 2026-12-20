@@ -21,6 +21,7 @@ package org.apache.maven.plugins.javadoc;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.net.MalformedURLException;
 import java.net.URI;
@@ -38,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -53,6 +55,7 @@ import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -116,7 +119,6 @@ import org.codehaus.plexus.languages.java.jpms.ResolvePathResult;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsRequest;
 import org.codehaus.plexus.languages.java.jpms.ResolvePathsResult;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
-import org.codehaus.plexus.util.FileUtils;
 import org.codehaus.plexus.util.xml.XmlStreamWriter;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.RepositorySystem;
@@ -2280,10 +2282,16 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     protected final Collection<JavadocModule> getDependencySourcePaths() throws MavenReportException {
         try {
             if (sourceDependencyCacheDir.exists()) {
-                FileUtils.forceDelete(sourceDependencyCacheDir);
+                List<Path> paths;
+                try (Stream<Path> walk = Files.walk(sourceDependencyCacheDir.toPath())) {
+                    paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+                }
+                for (Path path : paths) {
+                    Files.delete(path);
+                }
                 sourceDependencyCacheDir.mkdirs();
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             throw new MavenReportException(
                     "Failed to delete cache directory: " + sourceDependencyCacheDir + "\nReason: " + e.getMessage(), e);
         }
@@ -4153,10 +4161,10 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         File packagesFile = new File(javadocOutputDirectory, PACKAGES_FILE_NAME);
 
         try {
-            FileUtils.fileWrite(
-                    packagesFile.getAbsolutePath(),
-                    null /* platform encoding */,
-                    StringUtils.join(packageNames.iterator(), System.lineSeparator()));
+            Files.write(
+                    packagesFile.toPath(),
+                    StringUtils.join(packageNames.iterator(), System.lineSeparator())
+                            .getBytes(EncodingUtils.getExpectedEncoding()));
         } catch (IOException e) {
             throw new MavenReportException(
                     "Unable to write '" + packagesFile.getName() + "' temporary file for command execution", e);
@@ -5156,7 +5164,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         URL resourceURL = getResource(classPath, inputResourceName);
         if (resourceURL != null) {
             getLog().debug(inputResourceName + " found in the main src directory of the project.");
-            return Optional.of(FileUtils.toFile(resourceURL));
+            return Optional.of(toFile(resourceURL));
         }
 
         classPath.clear();
@@ -5167,7 +5175,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         resourceURL = getResource(classPath, inputResourceName);
         if (resourceURL != null) {
             getLog().debug(inputResourceName + " found in the main resources directories of the project.");
-            return Optional.of(FileUtils.toFile(resourceURL));
+            return Optional.of(toFile(resourceURL));
         }
 
         if (javadocDirectory.exists()) {
@@ -5176,7 +5184,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             resourceURL = getResource(classPath, inputResourceName);
             if (resourceURL != null) {
                 getLog().debug(inputResourceName + " found in the main javadoc directory of the project.");
-                return Optional.of(FileUtils.toFile(resourceURL));
+                return Optional.of(toFile(resourceURL));
             }
         }
 
@@ -5246,6 +5254,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             } catch (IOException ex) {
                 // ignore
             }
+        }
+    }
+
+    private static File toFile(URL url) {
+        try {
+            return new File(url.toURI());
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Not a file URL: " + url, e);
         }
     }
 
@@ -5336,7 +5352,13 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
                 File invokerDir = new File(project.getBuild().getDirectory(), "invoker");
                 invokerDir.mkdirs();
-                File invokerLogFile = FileUtils.createTempFile("maven-javadoc-plugin", ".txt", invokerDir);
+                File invokerLogFile;
+                try {
+                    invokerLogFile = Files.createTempFile(invokerDir.toPath(), "maven-javadoc-plugin", ".txt")
+                            .toFile();
+                } catch (IOException e) {
+                    throw new MavenReportException("Unable to create the invoker log file in " + invokerDir, e);
+                }
                 try {
                     JavadocUtil.invokeMaven(
                             getLog(),
@@ -5702,7 +5724,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         commandLineFile.getParentFile().mkdirs();
 
         try {
-            FileUtils.fileWrite(commandLineFile.getAbsolutePath(), null /* platform encoding */, cmdLine);
+            Files.write(commandLineFile.toPath(), cmdLine.getBytes(StandardCharsets.UTF_8));
 
             if (!SystemUtils.IS_OS_WINDOWS) {
                 Runtime.getRuntime().exec(new String[] {"chmod", "a+x", commandLineFile.getAbsolutePath()});
