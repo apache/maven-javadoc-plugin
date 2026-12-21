@@ -100,8 +100,6 @@ import org.apache.maven.project.MavenProject;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
-import org.codehaus.plexus.util.DirectoryScanner;
-import org.codehaus.plexus.util.FileUtils;
 
 /**
  * Set of utilities methods for Javadoc.
@@ -289,7 +287,7 @@ public class JavadocUtil {
             return;
         }
 
-        List<String> excludes = new ArrayList<>(Arrays.asList(FileUtils.getDefaultExcludes()));
+        List<String> excludes = new ArrayList<>(AntPatternScanner.DEFAULT_EXCLUDES);
         // plexus-utils 4.1.0 no longer excludes these by default
         excludes.add("**/.gitignore");
         excludes.add("**/.cvsignore");
@@ -303,20 +301,28 @@ public class JavadocUtil {
             }
         }
 
-        String excludesPattern = String.join(",", excludes);
-        List<String> docFiles =
-                FileUtils.getDirectoryNames(javadocDir, "resources,**/doc-files", excludesPattern, false, true);
+        List<String> excludesPatterns = AntPatternScanner.split(String.join(",", excludes));
+        List<String> docFiles = new AntPatternScanner(Arrays.asList("resources", "**/doc-files"), excludesPatterns)
+                .scan(javadocDir.toPath())
+                .getIncludedDirectories();
         for (String docFile : docFiles) {
-            File docFileSource = new File(javadocDir, docFile);
-            File docFileOutput = new File(outputDirectory, docFile);
-            Files.createDirectories(docFileOutput.toPath());
+            Path docFileSource = javadocDir.toPath().resolve(docFile);
+            Path docFileOutput = outputDirectory.toPath().resolve(docFile);
+            Files.createDirectories(docFileOutput);
             // Skip excluded entries while copying rather than deleting them from the output afterwards:
             // the output directory may already hold generated javadoc that matches an exclude pattern.
-            for (String dirName : FileUtils.getDirectoryNames(docFileSource, null, excludesPattern, false, true)) {
-                Files.createDirectories(new File(docFileOutput, dirName).toPath());
+            AntPatternScanner docFileScanner = new AntPatternScanner(null, excludesPatterns).scan(docFileSource);
+            for (String dirName : docFileScanner.getIncludedDirectories()) {
+                Files.createDirectories(docFileOutput.resolve(dirName));
             }
-            for (String fileName : FileUtils.getFileNames(docFileSource, null, excludesPattern, false)) {
-                FileUtils.copyFile(new File(docFileSource, fileName), new File(docFileOutput, fileName));
+            for (String fileName : docFileScanner.getIncludedFiles()) {
+                Path target = docFileOutput.resolve(fileName);
+                Files.createDirectories(target.getParent());
+                Files.copy(
+                        docFileSource.resolve(fileName),
+                        target,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.COPY_ATTRIBUTES);
             }
         }
     }
@@ -424,18 +430,13 @@ public class JavadocUtil {
             List<String> sourceFileIncludes,
             List<String> sourceFileExcludes,
             Collection<String> excludePackages) {
-        DirectoryScanner ds = new DirectoryScanner();
         if (sourceFileIncludes == null) {
             sourceFileIncludes = Collections.singletonList("**/*.java");
         }
-        ds.setIncludes(sourceFileIncludes.toArray(new String[0]));
-        if (sourceFileExcludes != null && !sourceFileExcludes.isEmpty()) {
-            ds.setExcludes(sourceFileExcludes.toArray(new String[0]));
-        }
-        ds.setBasedir(sourceDirectory);
-        ds.scan();
-
-        String[] fileList = ds.getIncludedFiles();
+        String[] fileList = new AntPatternScanner(sourceFileIncludes, sourceFileExcludes)
+                .scan(sourceDirectory.toPath())
+                .getIncludedFiles()
+                .toArray(new String[0]);
 
         List<String> files = new ArrayList<>();
         if (fileList.length != 0) {

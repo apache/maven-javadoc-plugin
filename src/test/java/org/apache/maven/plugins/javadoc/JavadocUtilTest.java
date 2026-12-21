@@ -38,19 +38,21 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 
 import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
 import org.apache.maven.plugins.javadoc.ProxyServer.AuthAsyncProxyServlet;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
-import org.codehaus.plexus.util.FileUtils;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -583,13 +585,13 @@ class JavadocUtilTest {
 
         File output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, null);
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "excluded-dir1", "sample-excluded1.gif")
                                 .toFile(),
@@ -600,7 +602,7 @@ class JavadocUtilTest {
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "excluded-dir1", "excluded-dir2", "included-dir1", "included-dir2");
 
         input = new File(getBasedir(), "src/test/resources/unit/docfiles-test/docfiles/");
@@ -608,20 +610,20 @@ class JavadocUtilTest {
 
         output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, "excluded-dir1:excluded-dir2");
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "included-dir1", "sample-included1.gif")
                                 .toFile(),
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "included-dir1", "included-dir2");
     }
 
@@ -654,7 +656,7 @@ class JavadocUtilTest {
 
         File output = new File(getBasedir(), "target/test/unit/resources-with-excludes-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         // javadoc output of a previous run for the package resources.test
         File generated = new File(output, "resources/test/App.html");
@@ -664,11 +666,37 @@ class JavadocUtilTest {
         JavadocUtil.copyJavadocResources(output, input, "test");
 
         assertThat(generated).exists();
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("resources", "test", "App.html").toFile(),
                         Paths.get("resources", "test2", "doc-files", "maven-feather.png")
                                 .toFile());
+    }
+
+    private static List<File> filesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isRegularFile)
+                    .map(path -> dir.toPath().relativize(path).toFile())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static List<String> directoriesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isDirectory)
+                    .map(path -> dir.toPath().relativize(path).toString())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static void deleteRecursively(File dir) throws IOException {
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        }
+        for (Path path : paths) {
+            Files.delete(path);
+        }
     }
 
     /**
