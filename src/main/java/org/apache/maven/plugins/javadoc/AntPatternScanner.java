@@ -142,10 +142,11 @@ final class AntPatternScanner {
         if (!dir.isDirectory()) {
             throw new IllegalStateException("basedir " + dir + " is not a directory");
         }
-        if (isIncluded("") && !isExcluded("")) {
+        String[] none = new String[0];
+        if (isIncluded("", none) && !isExcluded("", none)) {
             directories.add("");
         }
-        scan(dir, "");
+        scan(dir, "", none);
         return this;
     }
 
@@ -167,39 +168,43 @@ final class AntPatternScanner {
      * Lists with {@link File#list()} and tests with {@link File#isDirectory()} and {@link File#isFile()}, as
      * plexus-utils does: an unreadable directory lists nothing, and a Windows reparse point counts as a file.
      */
-    private void scan(File dir, String prefix) {
+    /**
+     * @param dirSegments the segments of {@code prefix}, so that each name is split once for all patterns
+     */
+    private void scan(File dir, String prefix, String[] dirSegments) {
         String[] entries = dir.list();
         if (entries == null) {
             entries = new String[0];
         }
         for (String entryName : entries) {
             String name = prefix + entryName;
+            String[] segments = Arrays.copyOf(dirSegments, dirSegments.length + 1);
+            segments[dirSegments.length] = entryName;
             File entry = new File(dir, entryName);
             if (entry.isDirectory()) {
-                boolean included = isIncluded(name);
-                boolean excluded = included && isExcluded(name);
+                boolean included = isIncluded(name, segments);
+                boolean excluded = included && isExcluded(name, segments);
                 if (included && !excluded) {
                     directories.add(name);
-                    scan(entry, name + File.separator);
+                    scan(entry, name + File.separator, segments);
                 } else if (couldHoldIncluded(name)) {
-                    scan(entry, name + File.separator);
+                    scan(entry, name + File.separator, segments);
                 }
-            } else if (entry.isFile() && isIncluded(name) && !isExcluded(name)) {
+            } else if (entry.isFile() && isIncluded(name, segments) && !isExcluded(name, segments)) {
                 files.add(name);
             }
         }
     }
 
-    private boolean isIncluded(String name) {
-        return matchesAny(includes, name);
+    private boolean isIncluded(String name, String[] segments) {
+        return matchesAny(includes, name, segments);
     }
 
-    private boolean isExcluded(String name) {
-        return matchesAny(excludes, name);
+    private boolean isExcluded(String name, String[] segments) {
+        return matchesAny(excludes, name, segments);
     }
 
-    private static boolean matchesAny(List<AntPattern> patterns, String name) {
-        String[] segments = segments(name, File.separator);
+    private static boolean matchesAny(List<AntPattern> patterns, String name, String[] segments) {
         for (AntPattern pattern : patterns) {
             if (pattern.matches(name, segments)) {
                 return true;
@@ -261,11 +266,24 @@ final class AntPatternScanner {
 
         private final String[] segments;
 
+        /** Where the pattern's trailing run of {@code **} segments starts, which matches any rest of a path. */
+        private final int trailingDoubleStars;
+
+        /** How many {@code **} segments come before {@link #trailingDoubleStars}: only two or more backtrack. */
+        private final int doubleStars;
+
         AntPattern(String pattern) {
             String normalized = normalize(pattern.trim());
             regexSource = isWrapped(normalized, REGEX_PREFIX) ? unwrap(normalized, REGEX_PREFIX) : null;
             source = isWrapped(normalized, ANT_PREFIX) ? unwrap(normalized, ANT_PREFIX) : normalized;
             segments = segments(source, File.separator);
+            int tail = segments.length;
+            while (tail > 0 && "**".equals(segments[tail - 1])) {
+                tail--;
+            }
+            trailingDoubleStars = tail;
+            doubleStars =
+                    (int) Arrays.stream(segments, 0, tail).filter("**"::equals).count();
         }
 
         private static String normalize(String pattern) {
@@ -283,20 +301,23 @@ final class AntPatternScanner {
                 }
                 return regex.matcher(name).matches();
             }
-            return matches(0, nameSegments, 0, new Boolean[segments.length + 1][nameSegments.length + 1]);
+            Boolean[][] known = doubleStars > 1 ? new Boolean[segments.length + 1][nameSegments.length + 1] : null;
+            return matches(0, nameSegments, 0, known);
         }
 
         /**
-         * @param known the results already computed, so that each pair of positions is matched once
+         * @param known the results already computed, so that each pair of positions is matched once; null for a
+         *     pattern with at most one {@code **}, which cannot backtrack more than once per position
          */
         private boolean matches(int patternIndex, String[] nameSegments, int nameIndex, Boolean[][] known) {
-            Boolean result = known[patternIndex][nameIndex];
-            if (result != null) {
-                return result;
+            if (known != null && known[patternIndex][nameIndex] != null) {
+                return known[patternIndex][nameIndex];
             }
             boolean matched;
             if (patternIndex == segments.length) {
                 matched = nameIndex == nameSegments.length;
+            } else if (patternIndex >= trailingDoubleStars) {
+                matched = true;
             } else if ("**".equals(segments[patternIndex])) {
                 matched = false;
                 for (int next = nameIndex; next <= nameSegments.length && !matched; next++) {
@@ -307,7 +328,9 @@ final class AntPatternScanner {
                         && matchesSegment(segments[patternIndex], nameSegments[nameIndex])
                         && matches(patternIndex + 1, nameSegments, nameIndex + 1, known);
             }
-            known[patternIndex][nameIndex] = matched;
+            if (known != null) {
+                known[patternIndex][nameIndex] = matched;
+            }
             return matched;
         }
 
