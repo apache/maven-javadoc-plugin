@@ -22,16 +22,20 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.regex.PatternSyntaxException;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class AntPatternScannerTest {
 
@@ -140,5 +144,89 @@ class AntPatternScannerTest {
         assertThatThrownBy(() -> new AntPatternScanner(null, null).scan(missing))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("does not exist");
+    }
+
+    @Test
+    void invalidRegexFailsOnlyWhenItIsEvaluated() {
+        assertThat(files(Arrays.asList("**", "%regex[(]"), null)).hasSize(8);
+        assertThat(files(Collections.singletonList("**/*.kt"), Collections.singletonList("%regex[(]")))
+                .isEmpty();
+        assertThatThrownBy(() -> files(Collections.singletonList("%regex[(]"), null))
+                .isInstanceOf(PatternSyntaxException.class);
+    }
+
+    @Test
+    void nullIncludesMeanEverythingAndNullElementsAreIgnored() {
+        assertThat(files(null, null)).hasSize(8);
+        assertThat(files(Collections.emptyList(), null)).isEmpty();
+        assertThat(files(Arrays.asList(null, "c/*.java"), Arrays.asList(null, "a/**")))
+                .containsExactly(path("c/C.java"));
+    }
+
+    @Test
+    void questionMarkMatchesOneUtf16Char() throws IOException {
+        Files.createFile(basedir.resolve("\uD83D\uDE00.java"));
+        assertThat(files(Collections.singletonList("?.java"), null)).isEmpty();
+        assertThat(files(Collections.singletonList("??.java"), null)).containsExactly("\uD83D\uDE00.java");
+        assertThat(files(Collections.singletonList("*.java"), null))
+                .containsExactlyInAnyOrder("Root.java", "\uD83D\uDE00.java");
+    }
+
+    @Test
+    void consecutiveDoubleStarsMatchLikeOne() {
+        assertThat(files(Collections.singletonList("**/**/B.java"), null)).containsExactly(path("a/b/B.java"));
+        assertThat(files(Collections.singletonList("a/**/**/b/**"), null))
+                .containsExactlyInAnyOrder(path("a/b/B.java"), path("a/b/notes.txt"));
+    }
+
+    @Test
+    void manyDoubleStarsOnADeepTreeDoNotBacktrackExponentially() throws IOException {
+        Path dir = basedir.resolve("deep");
+        for (int i = 0; i < 30; i++) {
+            dir = dir.resolve("a");
+        }
+        Files.createDirectories(dir);
+        Files.createFile(dir.resolve("a"));
+        StringBuilder pattern = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            pattern.append("**/a/");
+        }
+        String include = pattern.append("**/b").toString();
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(10),
+                () -> assertThat(files(Collections.singletonList(include), null))
+                        .isEmpty());
+    }
+
+    @Test
+    void symbolicLinksAreFollowedAndBrokenLinksSkipped() throws IOException {
+        try {
+            Files.createSymbolicLink(basedir.resolve("link"), basedir.resolve("c"));
+            Files.createSymbolicLink(basedir.resolve("broken.java"), basedir.resolve("missing"));
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.abort("symbolic links are not supported here: " + e);
+        }
+        assertThat(files(Collections.singletonList("**/*.java"), null))
+                .contains(path("link/C.java"), path("link/d/D.java"))
+                .doesNotContain("broken.java");
+    }
+
+    @Test
+    void defaultExcludesSkipScmAndEditorFiles() throws IOException {
+        for (String file : Arrays.asList(".git/config", ".svn/entries", "a/.DS_Store", "a/A.java~", "a/#A.java#")) {
+            Path path = basedir.resolve(file);
+            Files.createDirectories(path.getParent());
+            Files.createFile(path);
+        }
+        assertThat(AntPatternScanner.DEFAULT_EXCLUDES).hasSize(37).contains("**/.git/**", "**/*~", "**/.DS_Store");
+        assertThat(files(null, AntPatternScanner.DEFAULT_EXCLUDES))
+                .containsExactlyInAnyOrder(
+                        "Root.java",
+                        path("a/A.java"),
+                        path("a/b/B.java"),
+                        path("a/b/notes.txt"),
+                        path("c/C.java"),
+                        path("c/d/D.java"),
+                        path("x~/X.java"));
     }
 }
