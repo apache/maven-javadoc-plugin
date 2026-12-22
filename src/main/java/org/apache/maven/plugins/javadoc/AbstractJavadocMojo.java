@@ -414,6 +414,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      */
     private JavaVersion javadocRuntimeVersion;
 
+    private File javadocToolExecutable;
+
     /**
      * Specifies whether the Javadoc generation should be skipped.
      *
@@ -3512,6 +3514,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @see JavadocUtil#getJavadocVersion(File)
      */
     private void setFJavadocVersion(File jExecutable) throws MavenReportException {
+        javadocToolExecutable = jExecutable;
+
         JavaVersion jVersion;
         try {
             jVersion = JavadocUtil.getJavadocVersion(jExecutable);
@@ -4327,9 +4331,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     // Prefer jar over outputDirectory, since it may contain an automatic module name
                     File artifactFile = getClassesFile(aggregatedProject);
                     if (artifactFile != null && artifactFile.exists()) {
-                        ResolvePathRequest<File> request = ResolvePathRequest.ofFile(artifactFile);
                         try {
-                            result = locationManager.resolvePath(request);
+                            result = locationManager.resolvePath(newResolvePathRequest(artifactFile));
                         } catch (RuntimeException e) {
                             // most likely an invalid module name based on filename
                             if (!"java.lang.module.FindException"
@@ -4451,6 +4454,12 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             request.setIncludeStatic(isAggregator());
 
             try {
+                request.setTargetRelease(getTargetRelease());
+                File newerJdkHome = getNewerJavadocJdkHome();
+                if (newerJdkHome != null) {
+                    request.setJdkHome(newerJdkHome);
+                }
+
                 ResolvePathsResult<File> result = locationManager.resolvePaths(request);
 
                 Set<File> modulePathElements =
@@ -4464,7 +4473,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                         modulePathElements.add(file);
                     } else if (ModuleNameSource.MANIFEST.equals(mainModuleNameSource)) {
                         ModuleNameSource depModuleNameSource = locationManager
-                                .resolvePath(ResolvePathRequest.ofFile(file))
+                                .resolvePath(newResolvePathRequest(file))
                                 .getModuleNameSource();
                         if (ModuleNameSource.MODULEDESCRIPTOR.equals(depModuleNameSource)) {
                             modulePathElements.add(file);
@@ -4582,14 +4591,57 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         }
     }
 
+    private ResolvePathRequest<File> newResolvePathRequest(File path) throws IOException {
+        ResolvePathRequest<File> request = ResolvePathRequest.ofFile(path).setTargetRelease(getTargetRelease());
+        File newerJdkHome = getNewerJavadocJdkHome();
+        if (newerJdkHome != null) {
+            request.setJdkHome(newerJdkHome);
+        }
+        return request;
+    }
+
+    /**
+     * The release javadoc reads multi-release JARs for: {@code --release}, else {@code -source}, else its own. Limited
+     * to the JDK running Maven, which has to read the descriptors when the JDK of a newer javadoc is not known.
+     */
+    private JavaVersion getTargetRelease() throws IOException {
+        JavaVersion targetRelease;
+        if (isReleaseSet()) {
+            targetRelease = JavaVersion.parse(release);
+        } else if (source != null && !source.isEmpty()) {
+            targetRelease = JavaVersion.parse(source);
+        } else {
+            targetRelease = javadocRuntimeVersion;
+        }
+        return targetRelease.getMajorVersion() > JAVA_VERSION.getMajorVersion() && getNewerJavadocJdkHome() == null
+                ? JAVA_VERSION
+                : targetRelease;
+    }
+
+    /**
+     * The JDK of the javadoc tool if it is newer than the one running Maven, which then cannot be trusted to read its
+     * class files, or {@code null}.
+     */
+    private File getNewerJavadocJdkHome() throws IOException {
+        if (javadocRuntimeVersion.getMajorVersion() <= JAVA_VERSION.getMajorVersion()) {
+            return null;
+        }
+        File jdkHome = javadocToolExecutable.getCanonicalFile().getParentFile().getParentFile();
+        // javadocExecutable may name a wrapper script outside of any JDK
+        return new File(jdkHome, "release").isFile() ? jdkHome : null;
+    }
+
     private ResolvePathResult getResolvePathResult(File artifactFile) {
         if (artifactFile == null) {
             return null;
         }
 
         ResolvePathResult resolvePathResult = null;
-        ResolvePathRequest<File> resolvePathRequest = ResolvePathRequest.ofFile(artifactFile);
         try {
+            // the javadoc version is not known yet while the source paths are collected
+            ResolvePathRequest<File> resolvePathRequest = javadocRuntimeVersion == null
+                    ? ResolvePathRequest.ofFile(artifactFile)
+                    : newResolvePathRequest(artifactFile);
             resolvePathResult = locationManager.resolvePath(resolvePathRequest);
 
             // happens when artifactFile is a directory without module descriptor
