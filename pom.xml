@@ -115,7 +115,7 @@ under the License.
   <properties>
     <!-- 1.1.2 reads JDK 28 class files (ASM 9.11.1); drop with maven-parent 51 -->
     <version.sisu-maven-plugin>1.1.2</version.sisu-maven-plugin>
-    <invokerGroovyVersion>6.0.1</invokerGroovyVersion>
+    <invokerGroovyVersion>6.0.2</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
     <doxiaSitetoolsVersion>2.2.0</doxiaSitetoolsVersion>
     <resolverVersion>1.9.27</resolverVersion>
