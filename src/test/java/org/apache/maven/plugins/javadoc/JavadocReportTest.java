@@ -29,8 +29,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -47,6 +50,7 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.javadoc.options.OfflineLink;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
@@ -64,6 +68,7 @@ import static org.apache.commons.io.FileUtils.copyDirectory;
 import static org.apache.commons.io.FileUtils.deleteDirectory;
 import static org.apache.maven.api.plugin.testing.MojoExtension.getBasedir;
 import static org.apache.maven.api.plugin.testing.MojoExtension.getTestFile;
+import static org.apache.maven.api.plugin.testing.MojoExtension.getVariableValueFromObject;
 import static org.apache.maven.api.plugin.testing.MojoExtension.setVariableValueToObject;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
@@ -72,7 +77,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Test {@link org.apache.maven.plugins.javadoc.JavadocReport} class.
@@ -356,7 +363,39 @@ class JavadocReportTest {
         Files.write(
                 ordinaryApi.resolve("package-list"), Collections.singletonList("example.api"), StandardCharsets.UTF_8);
 
+        String missingApiUrl =
+                new File(getBasedir(), "missing-api").toPath().toUri().toString();
+        String ordinaryApiUrl = ordinaryApi.toUri().toString();
+        ordinaryApiUrl = ordinaryApiUrl.substring(0, ordinaryApiUrl.length() - 1);
+        String invalidLocation = Files.createDirectories(new File(getBasedir(), "invalid-api").toPath())
+                .toAbsolutePath()
+                .toString();
+        OfflineLink missingApi = new OfflineLink();
+        missingApi.setUrl(missingApiUrl);
+        missingApi.setLocation(ordinaryApi.toAbsolutePath().toString());
+        OfflineLink invalid = new OfflineLink();
+        invalid.setUrl(ordinaryApiUrl);
+        invalid.setLocation(invalidLocation);
+        Path remoteApi = Files.createDirectories(new File(getBasedir(), "remote-api").toPath());
+        Files.write(
+                remoteApi.resolve("package-list"), Collections.singletonList("example.remote"), StandardCharsets.UTF_8);
+        OfflineLink unavailable = new OfflineLink();
+        unavailable.setUrl("https://unavailable.invalid/api");
+        unavailable.setLocation(remoteApi.toAbsolutePath().toString());
+        OfflineLink[] configured = getVariableValueFromObject(mojo, "offlineLinks");
+        List<OfflineLink> offlineLinks = new ArrayList<>(Arrays.asList(configured));
+        offlineLinks.add(unavailable);
+        offlineLinks.add(missingApi);
+        offlineLinks.add(invalid);
+        setVariableValueToObject(mojo, "offlineLinks", offlineLinks.toArray(new OfflineLink[0]));
+        setVariableValueToObject(
+                mojo,
+                "links",
+                new ArrayList<>(Arrays.asList(missingApiUrl + "/", ordinaryApiUrl, "https://unavailable.invalid/api")));
+        when(log.isErrorEnabled()).thenReturn(true);
+
         mojo.execute();
+        verify(log, times(1)).error(contains(invalidLocation));
 
         Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
 
@@ -398,17 +437,25 @@ class JavadocReportTest {
         assertThat(options).exists();
         String optionsContent = readFile(options);
         assertThat(optionsContent).contains("-linkoffline");
-        String missingApiUrl = "file://" + getBasedir() + "/missing-api";
-        String ordinaryApiUrl = "file://" + getBasedir() + "/ordinary-api";
+        // Older Javadoc versions already follow redirects, canonicalising file URLs in the process.
+        String onlineApiUrl =
+                JavaVersion.JAVA_VERSION.isBefore("12") ? new URL(ordinaryApiUrl).toString() : ordinaryApiUrl;
         assertThat(optionsContent)
                 .doesNotContain("-link" + LINE_SEPARATOR + "'http://java.sun.com/j2se/1.4.2/docs/api'");
         assertThat(optionsContent)
-                .contains("-linkoffline" + LINE_SEPARATOR + "'" + missingApiUrl + "' '" + ordinaryApi.toAbsolutePath()
-                        + "'")
-                .doesNotContain("-link" + LINE_SEPARATOR + "'" + missingApiUrl + "'");
+                .contains("-linkoffline" + LINE_SEPARATOR + JavadocUtil.quotedPathArgument(missingApiUrl) + " "
+                        + JavadocUtil.quotedPathArgument(
+                                ordinaryApi.toAbsolutePath().toString()))
+                .doesNotContain("-link" + LINE_SEPARATOR + JavadocUtil.quotedPathArgument(missingApiUrl))
+                .doesNotContain(
+                        "-link" + LINE_SEPARATOR + JavadocUtil.quotedPathArgument(new URL(missingApiUrl).toString()))
+                .doesNotContain("-link" + LINE_SEPARATOR + "'https://unavailable.invalid/api'");
         assertThat(optionsContent)
-                .contains("-link" + LINE_SEPARATOR + "'" + ordinaryApiUrl + "'")
-                .contains("-linkoffline" + LINE_SEPARATOR + "'https://unavailable.invalid/api' '" + getBasedir() + "'");
+                .contains("-link" + LINE_SEPARATOR + JavadocUtil.quotedPathArgument(onlineApiUrl))
+                .contains("-linkoffline" + LINE_SEPARATOR + "'https://unavailable.invalid/api' "
+                        + JavadocUtil.quotedPathArgument(
+                                remoteApi.toAbsolutePath().toString()))
+                .doesNotContain("-linkoffline" + LINE_SEPARATOR + JavadocUtil.quotedPathArgument(ordinaryApiUrl));
 
         // header
         assertTrue(str.toUpperCase(Locale.ENGLISH).contains("MAVEN JAVADOC PLUGIN TEST"));
