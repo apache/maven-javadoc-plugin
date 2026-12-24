@@ -25,11 +25,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 
 import org.apache.maven.reporting.MavenReportException;
-import org.codehaus.plexus.util.cli.Commandline;
 
 /**
  * Helper class to compute and write data used to detect a
@@ -40,17 +38,16 @@ public class StaleHelper {
     /**
      * Compute the data used to detect a stale javadoc
      *
-     * @param cmd the command line
+     * @param workingDirectory the working directory of the javadoc command
+     * @param args the arguments of the javadoc command, without the executable
      * @return the stale data
      * @throws MavenReportException if an error occurs
      */
-    public static List<String> getStaleData(Commandline cmd) throws MavenReportException {
+    public static List<String> getStaleData(Path workingDirectory, List<String> args) throws MavenReportException {
         try {
             List<String> ignored = new ArrayList<>();
-            List<String> options = new ArrayList<>();
-            Path dir = cmd.getWorkingDirectory().toPath().toAbsolutePath().normalize();
-            String[] args = cmd.getArguments();
-            Collections.addAll(options, args);
+            Path dir = workingDirectory.toAbsolutePath().normalize();
+            List<String> options = new ArrayList<>(args);
 
             for (String arg : args) {
                 if (arg.startsWith("@")) {
@@ -98,13 +95,14 @@ public class StaleHelper {
     /**
      * Write the data used to detect a stale javadoc
      *
-     * @param cmd the command line
+     * @param workingDirectory the working directory of the javadoc command
+     * @param args the arguments of the javadoc command, without the executable
      * @param path the stale data path
      * @throws MavenReportException if an error occurs
      */
-    public static void writeStaleData(Commandline cmd, Path path) throws MavenReportException {
+    public static void writeStaleData(Path workingDirectory, List<String> args, Path path) throws MavenReportException {
         try {
-            List<String> curdata = getStaleData(cmd);
+            List<String> curdata = getStaleData(workingDirectory, args);
             Files.createDirectories(path.getParent());
             Files.write(path, curdata, EncodingUtils.getExpectedEncoding());
         } catch (IOException e) {

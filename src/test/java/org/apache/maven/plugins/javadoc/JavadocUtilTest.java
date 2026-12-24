@@ -22,10 +22,16 @@ import javax.net.ssl.SSLException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URL;
@@ -38,19 +44,24 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 
+import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
 import org.apache.maven.plugins.javadoc.ProxyServer.AuthAsyncProxyServlet;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
-import org.codehaus.plexus.util.FileUtils;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -69,6 +80,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.abort;
@@ -583,13 +595,13 @@ class JavadocUtilTest {
 
         File output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, null);
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "excluded-dir1", "sample-excluded1.gif")
                                 .toFile(),
@@ -600,7 +612,7 @@ class JavadocUtilTest {
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "excluded-dir1", "excluded-dir2", "included-dir1", "included-dir2");
 
         input = new File(getBasedir(), "src/test/resources/unit/docfiles-test/docfiles/");
@@ -608,21 +620,93 @@ class JavadocUtilTest {
 
         output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, "excluded-dir1:excluded-dir2");
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "included-dir1", "sample-included1.gif")
                                 .toFile(),
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "included-dir1", "included-dir2");
+    }
+
+    @Test
+    void copyJavadocResourcesSkipsVcsIgnoreFiles(@TempDir Path tempDir) throws Exception {
+        Path input = tempDir.resolve("input");
+        Path docFiles = Files.createDirectories(input.resolve("test/doc-files"));
+        Files.write(docFiles.resolve("sample.gif"), new byte[] {1});
+        Files.write(docFiles.resolve(".gitignore"), new byte[] {1});
+        Files.write(docFiles.resolve(".cvsignore"), new byte[] {1});
+        Path output = Files.createDirectories(tempDir.resolve("output"));
+
+        JavadocUtil.copyJavadocResources(output.toFile(), input.toFile(), null);
+
+        assertThat(output.resolve("test/doc-files/sample.gif")).exists();
+        assertThat(output.resolve("test/doc-files/.gitignore")).doesNotExist();
+        assertThat(output.resolve("test/doc-files/.cvsignore")).doesNotExist();
+    }
+
+    /**
+     * Excluded doc-files subdirectories must be skipped while copying, not deleted from the output afterwards:
+     * the output may already hold generated javadoc whose path matches the exclude pattern.
+     *
+     * @throws Exception if any
+     */
+    @Test
+    void testCopyJavadocResourcesKeepsExistingOutput() throws Exception {
+        File input = new File(getBasedir(), "src/test/resources/unit/resources-with-excludes-test/src/main/javadoc");
+        assertThat(input).exists();
+
+        File output = new File(getBasedir(), "target/test/unit/resources-with-excludes-test/target/output");
+        if (output.exists()) {
+            deleteRecursively(output);
+        }
+        // javadoc output of a previous run for the package resources.test
+        File generated = new File(output, "resources/test/App.html");
+        assertTrue(generated.getParentFile().mkdirs());
+        assertTrue(generated.createNewFile());
+
+        JavadocUtil.copyJavadocResources(output, input, "test");
+
+        assertThat(generated).exists();
+        assertThat(filesUnder(output))
+                .containsExactlyInAnyOrder(
+                        Paths.get("resources", "test", "App.html").toFile(),
+                        Paths.get("resources", "test2", "doc-files", "maven-feather.png")
+                                .toFile());
+    }
+
+    private static List<File> filesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isRegularFile)
+                    .map(path -> dir.toPath().relativize(path).toFile())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static List<String> directoriesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isDirectory)
+                    .map(path -> dir.toPath().relativize(path).toString())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static void deleteRecursively(File dir) throws IOException {
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        }
+        for (Path path : paths) {
+            Files.delete(path);
+        }
     }
 
     /**
@@ -812,5 +896,120 @@ class JavadocUtilTest {
         assertEquals("8", JavadocUtil.toReleaseArgument("8"));
         assertEquals("17", JavadocUtil.toReleaseArgument("17"));
         assertEquals("1.10", JavadocUtil.toReleaseArgument("1.10"));
+    }
+
+    @Test
+    void toCommandLineStringQuotesArgumentsAShellWouldSplit() {
+        assertEquals("javadoc @options", JavadocUtil.toCommandLineString(Arrays.asList("javadoc", "@options")));
+        assertEquals(
+                "\"C:\\Program Files\\jdk\\bin\\javadoc.exe\" -J-Xmx1g",
+                JavadocUtil.toCommandLineString(Arrays.asList("C:\\Program Files\\jdk\\bin\\javadoc.exe", "-J-Xmx1g")));
+        assertEquals("\"a\\\"b\"", JavadocUtil.toCommandLineString(Collections.singletonList("a\"b")));
+        assertEquals("\"a b\"", JavadocUtil.toCommandLineString(Collections.singletonList("\"a b\"")));
+        assertEquals("it's \"'x y'\"", JavadocUtil.toCommandLineString(Arrays.asList("it's", "'x y'")));
+        assertEquals(" a", JavadocUtil.toCommandLineString(Arrays.asList("", "a")));
+        assertEquals(
+                "\"-J-Dhttp.nonProxyHosts=a.example.com|*.example.com\"",
+                JavadocUtil.toCommandLineString(
+                        Collections.singletonList("-J-Dhttp.nonProxyHosts=a.example.com|*.example.com")));
+    }
+
+    @Test
+    void executeReturnsExitCodeAndOutput(@TempDir Path workingDirectory) throws IOException {
+        String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+
+        JavadocUtil.ProcessResult version = JavadocUtil.execute(Arrays.asList(java, "-version"), workingDirectory);
+        assertEquals(0, version.getExitCode());
+        assertThat(version.getErr()).contains("version").endsWith(System.lineSeparator());
+        assertThat(version.getOut()).isEmpty();
+
+        JavadocUtil.ProcessResult missingClass = JavadocUtil.execute(
+                Arrays.asList(java, "-cp", workingDirectory.toString(), "NoSuchMainClass"), workingDirectory);
+        assertEquals(1, missingClass.getExitCode());
+        assertThat(missingClass.getErr()).contains("NoSuchMainClass");
+    }
+
+    @Test
+    void invokeMavenRunsFailedBuildOnce(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Scanning for projects...");
+
+        assertThat(e).hasMessageContaining("consult the invoker log file");
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run");
+    }
+
+    @Test
+    void invokeMavenRetriesWhenJvmDoesNotStart(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Could not create the Java Virtual Machine.");
+
+        assertThat(e).hasMessage(JavadocUtil.ERROR_INIT_VM);
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run\nrun");
+    }
+
+    /**
+     * Invokes a Maven that adds a line to {@code runs.txt} in the project directory, prints the message and fails.
+     */
+    private static MojoExecutionException invokeFailingMaven(Path tempDir, String message) throws IOException {
+        Path bin = Files.createDirectories(tempDir.resolve("maven/bin"));
+        Path mvn = bin.resolve("mvn");
+        Files.write(mvn, Arrays.asList("#!/bin/sh", "echo run >> runs.txt", "echo '" + message + "'", "exit 1"));
+        assertTrue(mvn.toFile().setExecutable(true));
+        Files.write(
+                bin.resolve("mvn.cmd"),
+                Arrays.asList("@echo off", "echo run>> runs.txt", "echo " + message, "exit /b 1"));
+        Path pom = Files.createFile(tempDir.resolve("pom.xml"));
+
+        String mavenHome = System.getProperty("maven.home");
+        System.setProperty("maven.home", tempDir.resolve("maven").toString());
+        try {
+            return assertThrows(
+                    MojoExecutionException.class,
+                    () -> JavadocUtil.invokeMaven(
+                            null,
+                            tempDir.toFile(),
+                            pom.toFile(),
+                            Collections.singletonList("javadoc:javadoc"),
+                            null,
+                            tempDir.resolve("invoker.txt").toFile(),
+                            null,
+                            null,
+                            null,
+                            null));
+        } finally {
+            if (mavenHome == null) {
+                System.clearProperty("maven.home");
+            } else {
+                System.setProperty("maven.home", mavenHome);
+            }
+        }
+    }
+
+    @Test
+    void isValidPackageListClosesConnectionOnHttpError() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Boolean> closedByClient = CompletableFuture.supplyAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    socket.setSoTimeout(5000);
+                    BufferedReader request = new BufferedReader(
+                            new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    while (!request.readLine().isEmpty()) {
+                        // skip the request headers
+                    }
+                    socket.getOutputStream()
+                            .write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                                    .getBytes(StandardCharsets.US_ASCII));
+                    // the connection is kept alive until the client closes it
+                    return request.read() == -1;
+                } catch (SocketTimeoutException e) {
+                    return false;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+
+            URL url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/package-list");
+            assertThrows(FileNotFoundException.class, () -> JavadocUtil.isValidPackageList(url, null, false));
+
+            assertTrue(closedByClient.get(10, TimeUnit.SECONDS));
+        }
     }
 }

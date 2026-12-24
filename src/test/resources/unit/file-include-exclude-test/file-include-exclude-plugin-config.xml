@@ -36,7 +36,6 @@ under the License.
           <outputDirectory>${basedir}/target/site</outputDirectory>
           <javadocOptionsDir>${basedir}//target/javadoc-bundle-options</javadocOptionsDir>
           <breakiterator>false</breakiterator>
-          <old>false</old>
           <show>protected</show>
           <quiet>true</quiet>
           <verbose>false</verbose>
