@@ -86,6 +86,7 @@ import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.io.CloseMode;
 import org.apache.maven.executor.ExecutorException;
 import org.apache.maven.executor.ExecutorRequest;
 import org.apache.maven.executor.ExecutorResult;
@@ -663,39 +664,36 @@ public class JavadocUtil {
     protected static List<String> getTagletClassNames(File jarFile)
             throws IOException, ClassNotFoundException, NoClassDefFoundError {
         List<String> classes = getClassNamesFromJar(jarFile);
-        URLClassLoader cl;
+        URL[] urls;
+        ClassLoader parent;
 
         // Needed to find com.sun.tools.doclets.Taglet class
         File tools = new File(System.getProperty("java.home"), "../lib/tools.jar");
         if (tools.exists() && tools.isFile()) {
-            cl = new URLClassLoader(
-                    new URL[] {jarFile.toURI().toURL(), tools.toURI().toURL()}, null);
+            urls = new URL[] {jarFile.toURI().toURL(), tools.toURI().toURL()};
+            parent = null;
         } else {
-            cl = new URLClassLoader(new URL[] {jarFile.toURI().toURL()}, ClassLoader.getSystemClassLoader());
+            urls = new URL[] {jarFile.toURI().toURL()};
+            parent = ClassLoader.getSystemClassLoader();
         }
 
         List<String> tagletClasses = new ArrayList<>();
 
-        Class<?> tagletClass;
-
-        try {
-            tagletClass = cl.loadClass("com.sun.tools.doclets.Taglet");
-        } catch (ClassNotFoundException e) {
-            tagletClass = cl.loadClass("jdk.javadoc.doclet.Taglet");
-        }
-
-        for (String s : classes) {
-            Class<?> c = cl.loadClass(s);
-
-            if (tagletClass.isAssignableFrom(c) && !Modifier.isAbstract(c.getModifiers())) {
-                tagletClasses.add(c.getName());
+        try (URLClassLoader cl = new URLClassLoader(urls, parent)) {
+            Class<?> tagletClass;
+            try {
+                tagletClass = cl.loadClass("com.sun.tools.doclets.Taglet");
+            } catch (ClassNotFoundException e) {
+                tagletClass = cl.loadClass("jdk.javadoc.doclet.Taglet");
             }
-        }
 
-        try {
-            cl.close();
-        } catch (IOException ex) {
-            // no big deal
+            for (String s : classes) {
+                Class<?> c = cl.loadClass(s);
+
+                if (tagletClass.isAssignableFrom(c) && !Modifier.isAbstract(c.getModifiers())) {
+                    tagletClasses.add(c.getName());
+                }
+            }
         }
 
         return tagletClasses;
@@ -1565,57 +1563,69 @@ public class JavadocUtil {
     }
 
     private static BufferedReader getReader(URL url, Settings settings) throws IOException {
-        BufferedReader reader = null;
-
         if ("file".equals(url.getProtocol())) {
             // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
-            reader = new BufferedReader(new InputStreamReader(url.openStream()));
-        } else {
-            // http, https...
-            final CloseableHttpClient httpClient = createHttpClient(settings, url);
-
-            final HttpGet httpMethod = new HttpGet(url.toString());
-
-            ClassicHttpResponse response;
-            HttpClientContext httpContext = HttpClientContext.create();
-            try {
-                response = httpClient.execute(httpMethod, httpContext);
-            } catch (SocketTimeoutException e) {
-                // could be a sporadic failure, one more retry before we give up
-                response = httpClient.execute(httpMethod, httpContext);
-            }
-
-            int status = response.getCode();
-            if (status != HttpStatus.SC_OK) {
-                throw new FileNotFoundException(
-                        "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
-            } else {
-                int pos = url.getPath().lastIndexOf('/');
-                RedirectLocations redirectLocations = httpContext.getRedirectLocations();
-                List<URI> redirects = redirectLocations == null ? null : redirectLocations.getAll();
-                if (pos >= 0 && isNotEmpty(redirects)) {
-                    URI location = redirects.get(redirects.size() - 1);
-                    String suffix = url.getPath().substring(pos);
-                    // Redirections shall point to the same file, e.g. /package-list
-                    if (!location.getPath().endsWith(suffix)) {
-                        throw new FileNotFoundException(url.toExternalForm() + " redirects to "
-                                + location.toURL().toExternalForm() + ".");
-                    }
-                }
-            }
-
-            // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
-            reader = new BufferedReader(
-                    new InputStreamReader(response.getEntity().getContent())) {
-                @Override
-                public void close() throws IOException {
-                    super.close();
-                    httpClient.close();
-                }
-            };
+            return new BufferedReader(new InputStreamReader(url.openStream()));
         }
 
-        return reader;
+        // http, https...
+        CloseableHttpClient httpClient = createHttpClient(settings, url);
+        try {
+            return getReader(url, httpClient);
+        } catch (IOException | RuntimeException e) {
+            httpClient.close(CloseMode.GRACEFUL);
+            throw e;
+        }
+    }
+
+    /**
+     * @param url not null
+     * @param httpClient the client to use, closed together with the returned reader
+     * @return a reader for the content of the URL
+     * @throws IOException if the content cannot be read; the client is still open then
+     */
+    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient) throws IOException {
+        final HttpGet httpMethod = new HttpGet(url.toString());
+
+        ClassicHttpResponse response;
+        HttpClientContext httpContext = HttpClientContext.create();
+        try {
+            response = httpClient.execute(httpMethod, httpContext);
+        } catch (SocketTimeoutException e) {
+            // could be a sporadic failure, one more retry before we give up
+            response = httpClient.execute(httpMethod, httpContext);
+        }
+
+        int status = response.getCode();
+        if (status != HttpStatus.SC_OK) {
+            throw new FileNotFoundException(
+                    "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
+        } else {
+            int pos = url.getPath().lastIndexOf('/');
+            RedirectLocations redirectLocations = httpContext.getRedirectLocations();
+            List<URI> redirects = redirectLocations == null ? null : redirectLocations.getAll();
+            if (pos >= 0 && isNotEmpty(redirects)) {
+                URI location = redirects.get(redirects.size() - 1);
+                String suffix = url.getPath().substring(pos);
+                // Redirections shall point to the same file, e.g. /package-list
+                if (!location.getPath().endsWith(suffix)) {
+                    throw new FileNotFoundException(url.toExternalForm() + " redirects to "
+                            + location.toURL().toExternalForm() + ".");
+                }
+            }
+        }
+
+        // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
+        return new BufferedReader(new InputStreamReader(response.getEntity().getContent())) {
+            @Override
+            public void close() throws IOException {
+                try {
+                    super.close();
+                } finally {
+                    httpClient.close();
+                }
+            }
+        };
     }
 
     private static boolean isValidPackageName(String str) {
