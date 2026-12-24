@@ -21,14 +21,7 @@ package org.apache.maven.plugins.javadoc;
 import javax.inject.Inject;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-import java.util.Locale;
 
-import org.apache.commons.lang3.StringUtils;
-import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.handler.manager.ArtifactHandlerManager;
 import org.apache.maven.doxia.tools.SiteTool;
 import org.apache.maven.plugins.annotations.LifecyclePhase;
@@ -36,15 +29,12 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.plugins.javadoc.resolver.ResourceResolver;
-import org.apache.maven.plugins.javadoc.resolver.SourceResolverConfig;
-import org.apache.maven.project.MavenProject;
 import org.apache.maven.project.MavenProjectHelper;
 import org.apache.maven.project.ProjectBuilder;
 import org.apache.maven.toolchain.ToolchainManager;
 import org.codehaus.plexus.archiver.jar.JarArchiver;
 import org.codehaus.plexus.archiver.manager.ArchiverManager;
 import org.eclipse.aether.RepositorySystem;
-import org.eclipse.aether.util.filter.ScopeDependencyFilter;
 
 /**
  * Bundles the Javadoc documentation for <code>test Java code</code> in a <b>NON aggregator</b> project into
@@ -173,57 +163,6 @@ public class TestJavadocJarMojo extends JavadocJarMojo {
     @Override
     protected String getWindowtitle() {
         return testWindowtitle;
-    }
-
-    @Override
-    protected List<File> getProjectBuildOutputDirs(MavenProject p) {
-        List<File> dirs = new ArrayList<>();
-        if (StringUtils.isNotEmpty(p.getBuild().getOutputDirectory())) {
-            dirs.add(new File(p.getBuild().getOutputDirectory()));
-        }
-        if (StringUtils.isNotEmpty(p.getBuild().getTestOutputDirectory())) {
-            dirs.add(new File(p.getBuild().getTestOutputDirectory()));
-        }
-
-        return dirs;
-    }
-
-    @Override
-    protected List<String> getProjectSourceRoots(MavenProject p) {
-        if ("pom".equals(p.getPackaging().toLowerCase(Locale.ENGLISH))) {
-            return Collections.emptyList();
-        }
-
-        return p.getTestCompileSourceRoots();
-    }
-
-    @Override
-    protected List<String> getExecutionProjectSourceRoots(MavenProject p) {
-        if ("pom".equals(p.getExecutionProject().getPackaging().toLowerCase(Locale.ENGLISH))) {
-            return Collections.emptyList();
-        }
-
-        return p.getExecutionProject().getTestCompileSourceRoots();
-    }
-
-    @Override
-    protected ScopeDependencyFilter getDependencyScopeFilter() {
-        return new ScopeDependencyFilter(
-                Arrays.asList(
-                        Artifact.SCOPE_COMPILE, Artifact.SCOPE_PROVIDED, Artifact.SCOPE_SYSTEM, Artifact.SCOPE_TEST),
-                null);
-    }
-
-    /**
-     * Overridden to enable the resolution of -test-sources jar files.
-     *
-     * {@inheritDoc}
-     */
-    @Override
-    protected SourceResolverConfig configureDependencySourceResolution(final SourceResolverConfig config) {
-        return super.configureDependencySourceResolution(config)
-                .withoutCompileSources()
-                .withTestSources();
     }
 
     @Override
