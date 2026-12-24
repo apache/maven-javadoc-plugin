@@ -4672,16 +4672,13 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     }
 
     /**
-     * Add <code>taglets</code> parameter to arguments.
+     * Add <code>taglets</code> parameter to arguments, including the taglets of dependency bundles.
      *
      * @param arguments not null
+     * @throws MavenReportException if the dependency bundles cannot be resolved
      */
-    private void addTaglets(List<String> arguments) {
-        if (taglets == null) {
-            return;
-        }
-
-        for (Taglet taglet1 : taglets) {
+    private void addTaglets(List<String> arguments) throws MavenReportException {
+        for (Taglet taglet1 : collectTaglets()) {
             if ((taglet1 == null)
                     || (taglet1.getTagletClass() == null
                             || taglet1.getTagletClass().isEmpty())) {
