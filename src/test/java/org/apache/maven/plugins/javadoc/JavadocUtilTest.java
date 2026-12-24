@@ -19,6 +19,7 @@
 package org.apache.maven.plugins.javadoc;
 
 import javax.net.ssl.SSLException;
+import javax.tools.ToolProvider;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -63,6 +64,8 @@ import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
@@ -797,6 +800,42 @@ class JavadocUtilTest {
         List<String> tagletClasses = JavadocUtil.getTagletClassNames(jar.toFile());
 
         assertTrue(tagletClasses.isEmpty());
+    }
+
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_10, disabledReason = "older JDKs have com.sun.tools.doclets.Taglet")
+    void getTagletClassNamesFindsTagletsWithBaseClassInAnotherJar(@TempDir Path tempDir) throws Exception {
+        Path base = compileToJar(
+                tempDir,
+                "BaseTaglet",
+                "public abstract class BaseTaglet implements jdk.javadoc.doclet.Taglet {"
+                        + " public java.util.Set<Location> getAllowedLocations() { return null; }"
+                        + " public boolean isInlineTag() { return false; }"
+                        + " public String toString(java.util.List<? extends com.sun.source.doctree.DocTree> tags,"
+                        + " javax.lang.model.element.Element element) { return null; } }");
+        Path taglet = compileToJar(
+                tempDir,
+                "MyTaglet",
+                "public class MyTaglet extends BaseTaglet { public String getName() { return \"my\"; } }");
+
+        assertThat(JavadocUtil.getTagletClassNames(taglet.toFile(), base.toString()))
+                .containsExactly("MyTaglet");
+    }
+
+    private static Path compileToJar(Path dir, String className, String source) throws IOException {
+        Path sourceFile = dir.resolve(className + ".java");
+        Files.write(sourceFile, source.getBytes(StandardCharsets.UTF_8));
+        int exitCode = ToolProvider.getSystemJavaCompiler()
+                .run(null, null, null, "-cp", dir.toString(), "-d", dir.toString(), sourceFile.toString());
+        assertEquals(0, exitCode);
+
+        Path jar = dir.resolve(className + ".jar");
+        try (JarOutputStream jarOut = new JarOutputStream(Files.newOutputStream(jar))) {
+            jarOut.putNextEntry(new ZipEntry(className + ".class"));
+            Files.copy(dir.resolve(className + ".class"), jarOut);
+            jarOut.closeEntry();
+        }
+        return jar;
     }
 
     /**
