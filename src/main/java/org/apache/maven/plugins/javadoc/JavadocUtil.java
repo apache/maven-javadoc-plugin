@@ -1350,9 +1350,13 @@ public class JavadocUtil {
         }
     }
 
+    /** Characters that a shell or {@code cmd.exe} would interpret in an unquoted argument. */
+    private static final Pattern SHELL_SPECIAL = Pattern.compile("[\\s|&<>;*?]");
+
     /**
-     * Formats a command for logs and the debug script: an argument that contains a space or a double quote is
-     * wrapped in double quotes, with its double quotes escaped, unless it already starts and ends with one.
+     * Formats a command for logs and the debug script: an argument that contains whitespace, a double quote or one of
+     * {@code | & < > ; * ?} is wrapped in double quotes, with its double quotes escaped, unless it already starts and
+     * ends with one.
      *
      * @param command the executable followed by its arguments
      * @return the command as one line
@@ -1366,7 +1370,7 @@ public class JavadocUtil {
             return argument;
         }
         String escaped = argument.replace("\"", "\\\"");
-        if (!escaped.equals(argument) || argument.indexOf(' ') >= 0) {
+        if (!escaped.equals(argument) || SHELL_SPECIAL.matcher(argument).find()) {
             return '"' + escaped + '"';
         }
         return argument;

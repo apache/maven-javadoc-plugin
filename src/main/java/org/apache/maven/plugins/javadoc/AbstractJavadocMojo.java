@@ -3361,8 +3361,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                                 && !httpsProxy.getNonProxyHosts().isEmpty())
                         && (!activeProxies.containsKey("http")
                                 || StringUtils.isEmpty(activeProxies.get("http").getNonProxyHosts()))) {
-                    cmd.add("-J-Dhttp.nonProxyHosts=\""
-                            + httpsProxy.getNonProxyHosts().replace("|", "^|") + "\"");
+                    cmd.add("-J-Dhttp.nonProxyHosts=" + httpsProxy.getNonProxyHosts());
                 }
             }
         }
@@ -3380,8 +3379,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
                 if (httpProxy.getNonProxyHosts() != null
                         && !httpProxy.getNonProxyHosts().isEmpty()) {
-                    cmd.add("-J-Dhttp.nonProxyHosts=\""
-                            + httpProxy.getNonProxyHosts().replace("|", "^|") + "\"");
+                    cmd.add("-J-Dhttp.nonProxyHosts=" + httpProxy.getNonProxyHosts());
                 }
             }
         }

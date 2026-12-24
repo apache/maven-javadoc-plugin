@@ -887,7 +887,7 @@ class JavadocReportTest {
         assertThat(commandLine).exists();
         String readed = readFile(commandLine);
         assertThat(readed).contains("-J-Dhttp.proxyHost=127.0.0.1").contains("-J-Dhttp.proxyPort=80");
-        assertThat(readed).contains(" \"-J-Dhttp.nonProxyHosts=\\\"www.google.com^|*.somewhere.com\\\"\" ");
+        assertThat(readed).contains(" \"-J-Dhttp.nonProxyHosts=www.google.com|*.somewhere.com\" ");
 
         Path options = new File(getBasedir(), "/target/site/apidocs/options").toPath();
         assertThat(options).exists();
