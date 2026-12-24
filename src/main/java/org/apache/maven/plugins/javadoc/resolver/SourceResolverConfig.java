@@ -98,14 +98,6 @@ public class SourceResolverConfig {
     }
 
     /**
-     * @return {@link SourceResolverConfig}
-     */
-    public SourceResolverConfig withoutTestSources() {
-        testSourceIncluded = false;
-        return this;
-    }
-
-    /**
      * @return {@link MavenProject}
      */
     public MavenProject project() {
