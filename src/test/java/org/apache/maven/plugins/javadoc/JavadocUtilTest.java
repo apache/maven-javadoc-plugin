@@ -19,8 +19,6 @@
 package org.apache.maven.plugins.javadoc;
 
 import javax.net.ssl.SSLException;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -30,6 +28,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -45,10 +45,8 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -57,17 +55,13 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
-import org.apache.maven.plugins.javadoc.ProxyServer.AuthAsyncProxyServlet;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
-import org.eclipse.jetty.server.Request;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.server.handler.AbstractHandler;
-import org.eclipse.jetty.server.handler.MovedContextHandler;
-import org.eclipse.jetty.util.ByteArrayISO8859Writer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -76,6 +70,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.apache.maven.api.plugin.testing.MojoExtension.getBasedir;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -88,8 +83,11 @@ import static org.junit.jupiter.api.Assumptions.abort;
 /**
  * @author <a href="mailto:vincent.siveton@gmail.com">Vincent Siveton</a>
  */
-@ExtendWith(JavadocUtilTest.AbortWhenRemoteUnreachable.class)
 class JavadocUtilTest {
+    /** Only reachable through a proxy, the .invalid domain never resolves. */
+    private static final URL PACKAGE_LIST = url("http://javadoc.invalid/apidocs/package-list");
+
+    private static final URL NO_PACKAGE_LIST = url("http://javadoc.invalid/apidocs/package-list2");
 
     @Test
     void copyResourceReadsRewrittenJar(@TempDir Path tempDir) throws Exception {
@@ -110,6 +108,14 @@ class JavadocUtilTest {
 
         // Nothing keeps the jar open, so it can be deleted (fails on Windows while it is open).
         Files.delete(jar);
+    }
+
+    private static URL url(String url) {
+        try {
+            return new URL(url);
+        } catch (MalformedURLException e) {
+            throw new IllegalArgumentException(e);
+        }
     }
 
     private static void writeJar(Path jar, String content) throws IOException {
@@ -317,9 +323,9 @@ class JavadocUtilTest {
      * @throws Exception if any
      */
     @Test
+    @ExtendWith(AbortWhenRemoteUnreachable.class)
     void testIsValidPackageList() throws Exception {
         Settings settings = null;
-        Proxy proxy;
 
         URL url = null;
         URL wrongUrl;
@@ -355,106 +361,93 @@ class JavadocUtilTest {
         } catch (IOException e) {
             assertNotNull(e.getMessage());
         }
+    }
 
-        // real proxy
-        AuthAsyncProxyServlet proxyServlet = new AuthAsyncProxyServlet();
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
-            settings = new Settings();
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
-            try {
-                JavadocUtil.isValidPackageList(wrongUrl, settings, false);
-                fail();
-            } catch (IOException e) {
-                assertNotNull(e.getMessage());
-            }
+    @Test
+    void isValidPackageListUsesProxy() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer()) {
+            Settings settings = settingsFor(proxyServer);
+
+            assertTrue(JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
+            assertThrows(
+                    FileNotFoundException.class,
+                    () -> JavadocUtil.isValidPackageList(NO_PACKAGE_LIST, settings, false));
+            assertEquals(2, proxyServer.getRequestCount());
         }
+    }
 
-        Map<String, String> authentications = new HashMap<>();
-        authentications.put("foo", "bar");
-        // wrong auth
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListFailsWithoutProxyCredentials() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
+            Settings settings = settingsFor(proxyServer);
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            settings.addProxy(proxy);
-
-            JavadocUtil.isValidPackageList(url, settings, false);
-            fail();
-        } catch (FileNotFoundException e) {
-            assertNotNull(e.getMessage());
+            assertThatThrownBy(() -> JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, false))
+                    .isInstanceOf(FileNotFoundException.class)
+                    .hasMessageContaining("407");
         }
+    }
 
-        // auth proxy
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListAuthenticatesToProxy() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
+            Settings settings = settingsFor(proxyServer);
+            settings.getProxies().get(0).setUsername("foo");
+            settings.getProxies().get(0).setPassword("bar");
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            settings.addProxy(proxy);
-
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
-
-            try {
-                JavadocUtil.isValidPackageList(wrongUrl, settings, false);
-                fail();
-            } catch (IOException e) {
-                assertNotNull(e.getMessage());
-            }
+            assertTrue(JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
+            assertThrows(
+                    FileNotFoundException.class,
+                    () -> JavadocUtil.isValidPackageList(NO_PACKAGE_LIST, settings, false));
         }
+    }
 
-        // timeout
-        proxyServlet = new AuthAsyncProxyServlet(authentications, 3000); // more than 2000, see fetchURL
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListTimesOut() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer(null, 3000)) { // more than JavadocUtil.DEFAULT_TIMEOUT
+            Settings settings = settingsFor(proxyServer);
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            settings.addProxy(proxy);
-
-            JavadocUtil.isValidPackageList(url, settings, true);
-            fail();
-        } catch (SocketTimeoutException e) {
-            assertNotNull(e.getMessage());
+            assertThrows(
+                    SocketTimeoutException.class, () -> JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
         }
+    }
 
-        // nonProxyHosts
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListHonorsNonProxyHosts() throws Exception {
+        HttpServer server = startServer(exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        try (ProxyServer proxyServer = new ProxyServer()) {
+            Settings settings = settingsFor(proxyServer);
+            settings.getProxies().get(0).setNonProxyHosts("localhost");
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            proxy.setNonProxyHosts("maven.apache.org");
-            settings.addProxy(proxy);
-
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
+            assertTrue(JavadocUtil.isValidPackageList(new URL(urlOf(server), "/package-list"), settings, false));
+            assertEquals(0, proxyServer.getRequestCount());
+        } finally {
+            server.stop(0);
         }
+    }
+
+    private static Settings settingsFor(ProxyServer proxyServer) {
+        Proxy proxy = new Proxy();
+        proxy.setActive(true);
+        proxy.setHost(proxyServer.getHostName());
+        proxy.setPort(proxyServer.getPort());
+        proxy.setProtocol("http");
+        Settings settings = new Settings();
+        settings.addProxy(proxy);
+        return settings;
+    }
+
+    private static HttpServer startServer(HttpHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", handler);
+        server.start();
+        return server;
+    }
+
+    private static URL urlOf(HttpServer server) throws IOException {
+        return new URL("http", "localhost", server.getAddress().getPort(), "");
     }
 
     @Test
@@ -473,44 +466,19 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrl() throws Exception {
-        Server server = null;
-        Server redirectServer = null;
+        HttpServer target = startServer(JavadocUtilTest::sendHelloWorld);
+        HttpServer server = startServer(exchange -> {
+            exchange.getResponseHeaders().add("Location", urlOf(target) + "/");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
         try {
-            redirectServer = new Server(0);
-            redirectServer.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-                    response.setStatus(HttpServletResponse.SC_OK);
-                    ByteArrayISO8859Writer writer = new ByteArrayISO8859Writer(100);
-                    writer.write("<html>Hello world</html>");
-                    writer.flush();
-                    response.setContentLength(writer.size());
-                    OutputStream out = response.getOutputStream();
-                    writer.writeTo(out);
-                    out.close();
-                    writer.close();
-                }
-            });
-            redirectServer.start();
+            URL redirectUrl = JavadocUtil.getRedirectUrl(urlOf(server), new Settings());
 
-            server = new Server(0);
-            MovedContextHandler handler = new MovedContextHandler();
-            int redirectPort = ((ServerConnector) redirectServer.getConnectors()[0]).getLocalPort();
-            handler.setNewContextURL("http://localhost:" + redirectPort);
-            server.setHandler(handler);
-            server.start();
-
-            URL url = new URI("http://localhost:"
-                            + ((ServerConnector) redirectServer.getConnectors()[0]).getLocalPort())
-                    .toURL();
-            URL redirectUrl = JavadocUtil.getRedirectUrl(url, new Settings());
-
-            assertTrue(redirectUrl.toString().startsWith("http://localhost:" + redirectPort));
+            assertThat(redirectUrl.toString()).startsWith(urlOf(target).toString());
         } finally {
-            stopSilently(server);
-            stopSilently(redirectServer);
+            server.stop(0);
+            target.stop(0);
         }
     }
 
@@ -519,34 +487,14 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrlWithNoRedirects() throws Exception {
-        Server server = null;
+        HttpServer server = startServer(JavadocUtilTest::sendHelloWorld);
         try {
-            server = new Server(0);
-            server.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-                    response.setStatus(HttpServletResponse.SC_OK);
-                    ByteArrayISO8859Writer writer = new ByteArrayISO8859Writer(100);
-                    writer.write("<html>Hello world</html>");
-                    writer.flush();
-                    response.setContentLength(writer.size());
-                    OutputStream out = response.getOutputStream();
-                    writer.writeTo(out);
-                    out.close();
-                    writer.close();
-                }
-            });
-            server.start();
+            URL url = urlOf(server);
 
-            URL url =
-                    new URI("http://localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort()).toURL();
-            URL redirectUrl = JavadocUtil.getRedirectUrl(url, new Settings());
-
-            assertEquals(url.toURI(), redirectUrl.toURI());
+            assertEquals(
+                    url.toURI(), JavadocUtil.getRedirectUrl(url, new Settings()).toURI());
         } finally {
-            stopSilently(server);
+            server.stop(0);
         }
     }
 
@@ -556,31 +504,22 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrlVerifyHeaders() throws Exception {
-        Server server = null;
+        HttpServer server = startServer(exchange -> {
+            exchange.sendResponseHeaders(exchange.getRequestHeaders().containsKey("Accept") ? 200 : 403, -1);
+            exchange.close();
+        });
         try {
-            server = new Server(0);
-            server.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-
-                    if (request.getHeader("Accept") == null) {
-                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                    } else {
-                        response.setStatus(HttpServletResponse.SC_OK);
-                    }
-                    response.getOutputStream().close();
-                }
-            });
-            server.start();
-
-            URL url =
-                    new URI("http://localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort()).toURL();
-            JavadocUtil.getRedirectUrl(url, new Settings());
+            JavadocUtil.getRedirectUrl(urlOf(server), new Settings());
         } finally {
-            stopSilently(server);
+            server.stop(0);
         }
+    }
+
+    private static void sendHelloWorld(HttpExchange exchange) throws IOException {
+        byte[] content = "<html>Hello world</html>".getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200, content.length);
+        exchange.getResponseBody().write(content);
+        exchange.close();
     }
 
     /**
@@ -818,16 +757,6 @@ class JavadocUtilTest {
         List<String> includedFiles = JavadocUtil.getIncludedFiles(sourceDirectory, fileList, excludePackages);
 
         assertThat(includedFiles.toArray(new String[0])).isEqualTo(fileList);
-    }
-
-    private void stopSilently(Server server) {
-        try {
-            if (server != null) {
-                server.stop();
-            }
-        } catch (Exception e) {
-            // ignored
-        }
     }
 
     @Test
