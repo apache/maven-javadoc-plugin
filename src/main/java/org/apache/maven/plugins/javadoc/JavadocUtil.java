@@ -831,43 +831,40 @@ public class JavadocUtil {
         }
         ExecutorResult result = invoke(log, new File(mavenHome), request, invokerLog, goals, properties, null);
 
-        if (!result.success()) {
-            try {
-                String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
+        if (!result.success() && isJvmInitError(invokerLog)) {
+            if (log != null) {
+                log.error("Error occurred during initialization of VM, trying to use an empty MAVEN_OPTS...");
 
-                // see DefaultMaven
-                if (!invokerLogContent.contains("Scanning for projects...")
-                        || invokerLogContent.contains(OutOfMemoryError.class.getName())) {
-                    if (log != null) {
-                        log.error("Error occurred during initialization of VM, trying to use an empty MAVEN_OPTS...");
-
-                        if (log.isDebugEnabled()) {
-                            log.debug("Reinvoking Maven for the goals: " + goals + " with an empty MAVEN_OPTS...");
-                        }
-                    }
+                if (log.isDebugEnabled()) {
+                    log.debug("Reinvoking Maven for the goals: " + goals + " with an empty MAVEN_OPTS...");
                 }
-            } catch (IOException e) {
-                // ignore
             }
             result = invoke(log, new File(mavenHome), request, invokerLog, goals, properties, "");
         }
 
         if (!result.success()) {
-            try {
-                String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
-
-                // see DefaultMaven
-                if (!invokerLogContent.contains("Scanning for projects...")
-                        || invokerLogContent.contains(OutOfMemoryError.class.getName())) {
-                    throw new MojoExecutionException(ERROR_INIT_VM);
-                }
-
-                throw new MojoExecutionException(
-                        "Error when invoking Maven, consult the invoker log file: " + invokerLog.getAbsolutePath());
-            } catch (IOException ex) {
-                // ignore
+            if (isJvmInitError(invokerLog)) {
+                throw new MojoExecutionException(ERROR_INIT_VM);
             }
-            throw new MojoExecutionException(ERROR_INIT_VM);
+
+            throw new MojoExecutionException(
+                    "Error when invoking Maven, consult the invoker log file: " + invokerLog.getAbsolutePath());
+        }
+    }
+
+    /**
+     * @param invokerLog the log file of a failed Maven invocation, not null
+     * @return whether Maven failed because its JVM did not start or ran out of memory; false if the log is unreadable
+     */
+    private static boolean isJvmInitError(File invokerLog) {
+        try {
+            String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
+
+            // see DefaultMaven
+            return !invokerLogContent.contains("Scanning for projects...")
+                    || invokerLogContent.contains(OutOfMemoryError.class.getName());
+        } catch (IOException e) {
+            return false;
         }
     }
 

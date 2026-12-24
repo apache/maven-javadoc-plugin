@@ -49,6 +49,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 
+import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
 import org.apache.maven.plugins.javadoc.ProxyServer.AuthAsyncProxyServlet;
 import org.apache.maven.settings.Proxy;
@@ -71,6 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.abort;
@@ -913,5 +915,59 @@ class JavadocUtilTest {
                 Arrays.asList(java, "-cp", workingDirectory.toString(), "NoSuchMainClass"), workingDirectory);
         assertEquals(1, missingClass.getExitCode());
         assertThat(missingClass.getErr()).contains("NoSuchMainClass");
+    }
+
+    @Test
+    void invokeMavenRunsFailedBuildOnce(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Scanning for projects...");
+
+        assertThat(e).hasMessageContaining("consult the invoker log file");
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run");
+    }
+
+    @Test
+    void invokeMavenRetriesWhenJvmDoesNotStart(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Could not create the Java Virtual Machine.");
+
+        assertThat(e).hasMessage(JavadocUtil.ERROR_INIT_VM);
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run\nrun");
+    }
+
+    /**
+     * Invokes a Maven that adds a line to {@code runs.txt} in the project directory, prints the message and fails.
+     */
+    private static MojoExecutionException invokeFailingMaven(Path tempDir, String message) throws IOException {
+        Path bin = Files.createDirectories(tempDir.resolve("maven/bin"));
+        Path mvn = bin.resolve("mvn");
+        Files.write(mvn, Arrays.asList("#!/bin/sh", "echo run >> runs.txt", "echo '" + message + "'", "exit 1"));
+        assertTrue(mvn.toFile().setExecutable(true));
+        Files.write(
+                bin.resolve("mvn.cmd"),
+                Arrays.asList("@echo off", "echo run>> runs.txt", "echo " + message, "exit /b 1"));
+        Path pom = Files.createFile(tempDir.resolve("pom.xml"));
+
+        String mavenHome = System.getProperty("maven.home");
+        System.setProperty("maven.home", tempDir.resolve("maven").toString());
+        try {
+            return assertThrows(
+                    MojoExecutionException.class,
+                    () -> JavadocUtil.invokeMaven(
+                            null,
+                            tempDir.toFile(),
+                            pom.toFile(),
+                            Collections.singletonList("javadoc:javadoc"),
+                            null,
+                            tempDir.resolve("invoker.txt").toFile(),
+                            null,
+                            null,
+                            null,
+                            null));
+        } finally {
+            if (mavenHome == null) {
+                System.clearProperty("maven.home");
+            } else {
+                System.setProperty("maven.home", mavenHome);
+            }
+        }
     }
 }
