@@ -5616,14 +5616,19 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @return the javadoc link based on the project URL i.e. <code>${project.url}/apidocs</code>.
      * @since 2.6
      */
-    private static String getJavadocLink(MavenProject project) {
+    static String getJavadocLink(MavenProject project) {
         if (project.getUrl() == null) {
             return null;
         }
 
-        String url = cleanUrl(project.getUrl());
+        String url = project.getUrl();
+        // a path appended after the fragment is never sent to the server, so any such link could look valid
+        int fragment = url.indexOf('#');
+        if (fragment >= 0) {
+            url = url.substring(0, fragment);
+        }
 
-        return url + "/apidocs";
+        return cleanUrl(url) + "/apidocs";
     }
 
     /**
