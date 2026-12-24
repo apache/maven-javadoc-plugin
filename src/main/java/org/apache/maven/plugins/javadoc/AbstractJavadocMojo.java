@@ -1710,11 +1710,15 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      *         added to the javadoc classpath.
      */
     protected List<File> getProjectBuildOutputDirs(MavenProject p) {
-        if (StringUtils.isEmpty(p.getBuild().getOutputDirectory())) {
-            return Collections.emptyList();
+        List<File> dirs = new ArrayList<>();
+        if (StringUtils.isNotEmpty(p.getBuild().getOutputDirectory())) {
+            dirs.add(new File(p.getBuild().getOutputDirectory()));
+        }
+        if (isTest() && StringUtils.isNotEmpty(p.getBuild().getTestOutputDirectory())) {
+            dirs.add(new File(p.getBuild().getTestOutputDirectory()));
         }
 
-        return Collections.singletonList(new File(p.getBuild().getOutputDirectory()));
+        return dirs;
     }
 
     /**
@@ -1756,9 +1760,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             return Collections.emptyList();
         }
 
-        return p.getCompileSourceRoots() == null
-                ? Collections.emptyList()
-                : new LinkedList<>(p.getCompileSourceRoots());
+        return getSourceRoots(p);
     }
 
     /**
@@ -1770,9 +1772,13 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             return Collections.emptyList();
         }
 
-        return p.getExecutionProject().getCompileSourceRoots() == null
-                ? Collections.emptyList()
-                : new LinkedList<>(p.getExecutionProject().getCompileSourceRoots());
+        return getSourceRoots(p.getExecutionProject());
+    }
+
+    private List<String> getSourceRoots(MavenProject p) {
+        List<String> sourceRoots = isTest() ? p.getTestCompileSourceRoots() : p.getCompileSourceRoots();
+
+        return sourceRoots == null ? Collections.emptyList() : new LinkedList<>(sourceRoots);
     }
 
     /**
@@ -2268,12 +2274,12 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
     /**
      * Override this method to customize the configuration for resolving dependency sources. The default
-     * behavior enables the resolution of -sources jar files.
+     * behavior enables the resolution of -sources jar files, or of -test-sources jar files for the test goals.
      * @param config {@link SourceResolverConfig}
      * @return {@link SourceResolverConfig}
      */
     protected SourceResolverConfig configureDependencySourceResolution(final SourceResolverConfig config) {
-        return config.withCompileSources();
+        return isTest() ? config.withTestSources() : config.withCompileSources();
     }
 
     /**
@@ -2566,8 +2572,13 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     }
 
     protected ScopeDependencyFilter getDependencyScopeFilter() {
-        return new ScopeDependencyFilter(
-                Arrays.asList(Artifact.SCOPE_COMPILE, Artifact.SCOPE_PROVIDED, Artifact.SCOPE_SYSTEM), null);
+        List<String> scopes =
+                new ArrayList<>(Arrays.asList(Artifact.SCOPE_COMPILE, Artifact.SCOPE_PROVIDED, Artifact.SCOPE_SYSTEM));
+        if (isTest()) {
+            scopes.add(Artifact.SCOPE_TEST);
+        }
+
+        return new ScopeDependencyFilter(scopes, null);
     }
 
     /**
