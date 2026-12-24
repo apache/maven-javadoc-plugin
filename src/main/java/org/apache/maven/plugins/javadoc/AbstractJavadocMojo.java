@@ -53,6 +53,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -2436,23 +2437,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Collection<String> getExcludedPackages() throws MavenReportException {
         Set<String> excluded = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getExcludePackageNames())) {
-                        excluded.addAll(options.getExcludePackageNames());
-                    }
-                }
-            }
-        }
+        addFromBundles(excluded, JavadocOptions::getExcludePackageNames);
 
         // for the specified excludePackageNames
         if (excludePackageNames != null && !excludePackageNames.isEmpty()) {
@@ -2981,23 +2966,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<String> collectLinks() throws MavenReportException {
         Set<String> links = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getLinks())) {
-                        links.addAll(options.getLinks());
-                    }
-                }
-            }
-        }
+        addFromBundles(links, JavadocOptions::getLinks);
 
         if (isNotEmpty(this.links)) {
             links.addAll(this.links);
@@ -3011,23 +2980,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<Group> collectGroups() throws MavenReportException {
         Set<Group> groups = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getGroups())) {
-                        groups.addAll(options.getGroups());
-                    }
-                }
-            }
-        }
+        addFromBundles(groups, JavadocOptions::getGroups);
 
         if (this.groups != null && this.groups.length > 0) {
             groups.addAll(Arrays.asList(this.groups));
@@ -3039,23 +2992,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<ResourcesArtifact> collectResourcesArtifacts() throws MavenReportException {
         Set<ResourcesArtifact> result = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getResourcesArtifacts())) {
-                        result.addAll(options.getResourcesArtifacts());
-                    }
-                }
-            }
-        }
+        addFromBundles(result, JavadocOptions::getResourcesArtifacts);
 
         if (this.resourcesArtifacts != null && this.resourcesArtifacts.length > 0) {
             result.addAll(Arrays.asList(this.resourcesArtifacts));
@@ -3067,23 +3004,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<BootclasspathArtifact> collectBootClasspathArtifacts() throws MavenReportException {
         Set<BootclasspathArtifact> result = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getBootclasspathArtifacts())) {
-                        result.addAll(options.getBootclasspathArtifacts());
-                    }
-                }
-            }
-        }
+        addFromBundles(result, JavadocOptions::getBootclasspathArtifacts);
 
         if (this.bootclasspathArtifacts != null && this.bootclasspathArtifacts.length > 0) {
             result.addAll(Arrays.asList(this.bootclasspathArtifacts));
@@ -3100,23 +3021,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             result.add(javaApiLink);
         }
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getOfflineLinks())) {
-                        result.addAll(options.getOfflineLinks());
-                    }
-                }
-            }
-        }
+        addFromBundles(result, JavadocOptions::getOfflineLinks);
 
         if (this.offlineLinks != null && this.offlineLinks.length > 0) {
             result.addAll(Arrays.asList(this.offlineLinks));
@@ -3128,23 +3033,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<Tag> collectTags() throws MavenReportException {
         Set<Tag> tags = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getTags())) {
-                        tags.addAll(options.getTags());
-                    }
-                }
-            }
-        }
+        addFromBundles(tags, JavadocOptions::getTags);
 
         if (this.tags != null && this.tags.length > 0) {
             tags.addAll(Arrays.asList(this.tags));
@@ -3156,23 +3045,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<TagletArtifact> collectTagletArtifacts() throws MavenReportException {
         Set<TagletArtifact> tArtifacts = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getTagletArtifacts())) {
-                        tArtifacts.addAll(options.getTagletArtifacts());
-                    }
-                }
-            }
-        }
+        addFromBundles(tArtifacts, JavadocOptions::getTagletArtifacts);
 
         if (tagletArtifact != null) {
             tArtifacts.add(tagletArtifact);
@@ -3188,23 +3061,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<DocletArtifact> collectDocletArtifacts() throws MavenReportException {
         Set<DocletArtifact> dArtifacts = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getDocletArtifacts())) {
-                        dArtifacts.addAll(options.getDocletArtifacts());
-                    }
-                }
-            }
-        }
+        addFromBundles(dArtifacts, JavadocOptions::getDocletArtifacts);
 
         if (docletArtifact != null) {
             dArtifacts.add(docletArtifact);
@@ -3220,23 +3077,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     private Set<Taglet> collectTaglets() throws MavenReportException {
         Set<Taglet> result = new LinkedHashSet<>();
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getTaglets())) {
-                        result.addAll(options.getTaglets());
-                    }
-                }
-            }
-        }
+        addFromBundles(result, JavadocOptions::getTaglets);
 
         if (taglets != null && taglets.length > 0) {
             result.addAll(Arrays.asList(taglets));
@@ -3835,6 +3676,29 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     File javadocDir = new File(subProject.getBasedir(), javadocDirRelative);
                     JavadocUtil.copyJavadocResources(anOutputDirectory, javadocDir, excludedocfilessubdir);
                 }
+            }
+        }
+    }
+
+    /**
+     * Adds the values that the javadoc bundles of the dependencies configure for one option. Does nothing unless
+     * {@link #includeDependencySources} is set.
+     */
+    private <T> void addFromBundles(Collection<T> target, Function<JavadocOptions, Collection<T>> getter)
+            throws MavenReportException {
+        if (!includeDependencySources) {
+            return;
+        }
+        try {
+            resolveDependencyBundles();
+        } catch (IOException e) {
+            throw new MavenReportException("Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
+        }
+        for (JavadocBundle bundle : dependencyJavadocBundles) {
+            JavadocOptions options = bundle.getOptions();
+            Collection<T> values = options == null ? null : getter.apply(options);
+            if (values != null) {
+                target.addAll(values);
             }
         }
     }
@@ -4894,23 +4758,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             tArtifacts.addAll(Arrays.asList(tagletArtifacts));
         }
 
-        if (includeDependencySources) {
-            try {
-                resolveDependencyBundles();
-            } catch (IOException e) {
-                throw new MavenReportException(
-                        "Failed to resolve javadoc bundles from dependencies: " + e.getMessage(), e);
-            }
-
-            if (isNotEmpty(dependencyJavadocBundles)) {
-                for (JavadocBundle bundle : dependencyJavadocBundles) {
-                    JavadocOptions options = bundle.getOptions();
-                    if (options != null && isNotEmpty(options.getTagletArtifacts())) {
-                        tArtifacts.addAll(options.getTagletArtifacts());
-                    }
-                }
-            }
-        }
+        addFromBundles(tArtifacts, JavadocOptions::getTagletArtifacts);
 
         if (isEmpty(tArtifacts)) {
             return;
