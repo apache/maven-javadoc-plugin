@@ -47,6 +47,9 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.javadoc.options.JavadocOptions;
+import org.apache.maven.plugins.javadoc.options.Taglet;
+import org.apache.maven.plugins.javadoc.resolver.JavadocBundle;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
@@ -1126,6 +1129,31 @@ class JavadocReportTest {
                 .contains("org.codehaus.plexus.javadoc.PlexusConfigurationTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusRequirementTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusComponentTaglet");
+    }
+
+    @InjectMojo(goal = "javadoc", pom = "default-configuration-plugin-config.xml")
+    @Basedir("/unit/default-configuration")
+    @Test
+    void testTagletsFromDependencyBundle(JavadocReport mojo) throws Exception {
+        Taglet taglet = new Taglet();
+        taglet.setTagletClass("org.example.BundleTaglet");
+        JavadocOptions options = new JavadocOptions();
+        options.addTaglet(taglet);
+
+        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        setVariableValueToObject(mojo, "includeDependencySources", true);
+        setVariableValueToObject(
+                mojo, "sourceDependencyCacheDir", new File(getBasedir(), "target/distro-javadoc-sources"));
+        setVariableValueToObject(
+                mojo, "dependencyJavadocBundles", Collections.singletonList(new JavadocBundle(options, null)));
+        // the taglet class does not exist, only the options are of interest
+        setVariableValueToObject(mojo, "failOnError", false);
+
+        mojo.execute();
+
+        assertThat(new File(mojo.getPluginReportOutputDirectory(), "options"))
+                .content()
+                .containsPattern("-taglet\\R'org.example.BundleTaglet'");
     }
 
     /**
