@@ -41,7 +41,6 @@ under the License.
           <classifier>javadoc</classifier>
           <attach>true</attach>
           <breakiterator>false</breakiterator>
-          <old>false</old>
           <show>protected</show>
           <quiet>true</quiet>
           <verbose>false</verbose>
