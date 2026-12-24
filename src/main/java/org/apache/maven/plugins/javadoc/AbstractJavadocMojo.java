@@ -73,6 +73,7 @@ import org.apache.maven.doxia.tools.SiteTool;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Plugin;
+import org.apache.maven.model.PluginExecution;
 import org.apache.maven.model.Resource;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecution;
@@ -777,6 +778,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     /**
      * Specifies the source paths where the subpackages are located. The <code>sourcepath</code> can contain
      * multiple paths by separating them with a colon (<code>:</code>) or a semicolon (<code>;</code>).
+     * If not specified for main Javadoc, {@code compileSourceRoots} configured in the Maven Compiler Plugin
+     * at plugin level or in the {@code default-compile} execution are added to the project's compile source roots,
+     * whereas the compiler uses the configured roots instead of the project's own roots.
      * @see <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html#option-source-path">Javadoc option sourcepath</a>.
      */
     @Parameter(property = "sourcepath")
@@ -1745,19 +1749,29 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         Set<String> sourceRoots = new LinkedHashSet<>(getSourceRoots(p));
 
         Plugin compilerPlugin = getPlugin(p, "org.apache.maven.plugins:maven-compiler-plugin");
-        if (compilerPlugin != null && compilerPlugin.getConfiguration() instanceof Xpp3Dom) {
-            Xpp3Dom configuration = (Xpp3Dom) compilerPlugin.getConfiguration();
-            Xpp3Dom compileSourceRoots = configuration.getChild("compileSourceRoots");
+        if (compilerPlugin != null) {
+            addCompilerSourceRoots(sourceRoots, compilerPlugin.getConfiguration());
+            // Other compiler executions may target newer releases in a multi-release JAR.
+            PluginExecution defaultCompile = compilerPlugin.getExecutionsAsMap().get("default-compile");
+            if (defaultCompile != null) {
+                addCompilerSourceRoots(sourceRoots, defaultCompile.getConfiguration());
+            }
+        }
+
+        return new LinkedList<>(sourceRoots);
+    }
+
+    private static void addCompilerSourceRoots(Set<String> sourceRoots, Object configuration) {
+        if (configuration instanceof Xpp3Dom) {
+            Xpp3Dom compileSourceRoots = ((Xpp3Dom) configuration).getChild("compileSourceRoots");
             if (compileSourceRoots != null) {
-                for (Xpp3Dom compileSourceRoot : compileSourceRoots.getChildren("compileSourceRoot")) {
+                for (Xpp3Dom compileSourceRoot : compileSourceRoots.getChildren()) {
                     if (StringUtils.isNotBlank(compileSourceRoot.getValue())) {
                         sourceRoots.add(compileSourceRoot.getValue());
                     }
                 }
             }
         }
-
-        return new LinkedList<>(sourceRoots);
     }
 
     /**

@@ -28,6 +28,7 @@ import java.util.Properties;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Build;
 import org.apache.maven.model.Plugin;
+import org.apache.maven.model.PluginExecution;
 import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.plugins.javadoc.options.OfflineLink;
 import org.apache.maven.project.MavenProject;
@@ -81,6 +82,59 @@ class AbstractJavadocMojoTest {
         mojo.project = project;
 
         assertThat(mojo.getProjectSourceRoots(project)).containsExactly("src/main/java", "src/main/java2");
+    }
+
+    @Test
+    void includesDefaultCompileRootsButNotOtherExecutions() {
+        MavenProject project = new MavenProject();
+        project.setPackaging("jar");
+        project.getCompileSourceRoots().add("src/main/java");
+        project.getTestCompileSourceRoots().add("src/test/java");
+
+        Plugin compiler = new Plugin();
+        compiler.setGroupId("org.apache.maven.plugins");
+        compiler.setArtifactId("maven-compiler-plugin");
+        compiler.setConfiguration(compilerSourceRoots("src/plugin/java"));
+
+        PluginExecution defaultCompile = new PluginExecution();
+        defaultCompile.setId("default-compile");
+        defaultCompile.setConfiguration(compilerSourceRoots("src/main/java", "src/main/java2", ""));
+        compiler.addExecution(defaultCompile);
+
+        PluginExecution additional = new PluginExecution();
+        additional.setId("jdk9");
+        additional.setConfiguration(compilerSourceRoots("src/main/java9"));
+        compiler.addExecution(additional);
+
+        Build build = new Build();
+        build.addPlugin(compiler);
+        project.setBuild(build);
+
+        assertThat(mojo.getProjectSourceRoots(project))
+                .containsExactly("src/main/java", "src/plugin/java", "src/main/java2");
+
+        AbstractJavadocMojo testMojo = new AbstractJavadocMojo(null, null, null, null, null, null, null) {
+            @Override
+            public void doExecute() {}
+
+            @Override
+            protected boolean isTest() {
+                return true;
+            }
+        };
+        assertThat(testMojo.getProjectSourceRoots(project)).containsExactly("src/test/java");
+    }
+
+    private static Xpp3Dom compilerSourceRoots(String... paths) {
+        Xpp3Dom configuration = new Xpp3Dom("configuration");
+        Xpp3Dom roots = new Xpp3Dom("compileSourceRoots");
+        for (String path : paths) {
+            Xpp3Dom root = new Xpp3Dom("root");
+            root.setValue(path);
+            roots.addChild(root);
+        }
+        configuration.addChild(roots);
+        return configuration;
     }
 
     @Test
