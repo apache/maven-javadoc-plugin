@@ -198,6 +198,7 @@ under the License.
       <groupId>javax.inject</groupId>
       <artifactId>javax.inject</artifactId>
       <version>1</version>
+      <scope>provided</scope>
     </dependency>
     <!-- shared -->
     <dependency>
@@ -279,6 +280,7 @@ under the License.
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-api</artifactId>
       <version>${slf4jVersion}</version>
+      <scope>provided</scope>
     </dependency>
 
     <!-- Plexus -->
