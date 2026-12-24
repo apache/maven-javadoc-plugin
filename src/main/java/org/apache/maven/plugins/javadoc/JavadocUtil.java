@@ -655,31 +655,35 @@ public class JavadocUtil {
      * <code>com.sun.tools.doclets.Taglet</code> class.
      *
      * @param jarFile not null
+     * @param classPath the jars and directories that hold the classes which the taglets depend on
      * @return the list of <code>com.sun.tools.doclets.Taglet</code> class names from a given jarFile.
      * @throws IOException if jarFile is invalid or not found, or if the <code>JAVA_HOME/lib/tools.jar</code> is not
      *             found.
      * @throws ClassNotFoundException if any
      * @throws NoClassDefFoundError if any
      */
-    protected static List<String> getTagletClassNames(File jarFile)
+    protected static List<String> getTagletClassNames(File jarFile, String... classPath)
             throws IOException, ClassNotFoundException, NoClassDefFoundError {
         List<String> classes = getClassNamesFromJar(jarFile);
-        URL[] urls;
+        List<URL> urls = new ArrayList<>();
+        urls.add(jarFile.toURI().toURL());
+        for (String element : classPath) {
+            urls.add(new File(element).toURI().toURL());
+        }
         ClassLoader parent;
 
         // Needed to find com.sun.tools.doclets.Taglet class
         File tools = new File(System.getProperty("java.home"), "../lib/tools.jar");
         if (tools.exists() && tools.isFile()) {
-            urls = new URL[] {jarFile.toURI().toURL(), tools.toURI().toURL()};
+            urls.add(tools.toURI().toURL());
             parent = null;
         } else {
-            urls = new URL[] {jarFile.toURI().toURL()};
             parent = ClassLoader.getSystemClassLoader();
         }
 
         List<String> tagletClasses = new ArrayList<>();
 
-        try (URLClassLoader cl = new URLClassLoader(urls, parent)) {
+        try (URLClassLoader cl = new URLClassLoader(urls.toArray(new URL[0]), parent)) {
             Class<?> tagletClass;
             try {
                 tagletClass = cl.loadClass("com.sun.tools.doclets.Taglet");
