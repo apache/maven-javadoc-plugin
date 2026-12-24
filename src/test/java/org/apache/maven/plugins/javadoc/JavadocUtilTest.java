@@ -899,7 +899,7 @@ class JavadocUtilTest {
     }
 
     @Test
-    void toCommandLineStringQuotesArgumentsWithSpacesOrDoubleQuotes() {
+    void toCommandLineStringQuotesArgumentsAShellWouldSplit() {
         assertEquals("javadoc @options", JavadocUtil.toCommandLineString(Arrays.asList("javadoc", "@options")));
         assertEquals(
                 "\"C:\\Program Files\\jdk\\bin\\javadoc.exe\" -J-Xmx1g",
@@ -908,6 +908,10 @@ class JavadocUtilTest {
         assertEquals("\"a b\"", JavadocUtil.toCommandLineString(Collections.singletonList("\"a b\"")));
         assertEquals("it's \"'x y'\"", JavadocUtil.toCommandLineString(Arrays.asList("it's", "'x y'")));
         assertEquals(" a", JavadocUtil.toCommandLineString(Arrays.asList("", "a")));
+        assertEquals(
+                "\"-J-Dhttp.nonProxyHosts=a.example.com|*.example.com\"",
+                JavadocUtil.toCommandLineString(
+                        Collections.singletonList("-J-Dhttp.nonProxyHosts=a.example.com|*.example.com")));
     }
 
     @Test
