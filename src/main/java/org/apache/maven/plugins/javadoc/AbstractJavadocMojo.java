@@ -3543,17 +3543,6 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     }
 
     /**
-     * Is the Javadoc version at least the requested version.
-     *
-     * @param requiredVersion the required version, for example 1.5f
-     * @return <code>true</code> if the javadoc version is equal or greater than the
-     *         required version
-     */
-    private boolean isJavaDocVersionAtLeast(JavaVersion requiredVersion) {
-        return JAVA_VERSION.compareTo(requiredVersion) >= 0;
-    }
-
-    /**
      * Convenience method to add an argument to the <code>command line</code>
      * conditionally based on the given flag.
      *
@@ -3633,45 +3622,6 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      */
     private void addArgIfNotEmpty(List<String> arguments, String key, String value, boolean repeatKey) {
         addArgIfNotEmpty(arguments, key, value, repeatKey, true);
-    }
-
-    /**
-     * Convenience method to add an argument to the <code>command line</code>
-     * regarding the requested Java version.
-     *
-     * @param arguments           a list of arguments, not null
-     * @param key                 the argument name.
-     * @param value               the argument value to be added.
-     * @param requiredJavaVersion the required Java version, for example 1.31f or 1.4f
-     * @see #addArgIfNotEmpty(List, String, String, JavaVersion, boolean)
-     */
-    private void addArgIfNotEmpty(List<String> arguments, String key, String value, JavaVersion requiredJavaVersion) {
-        addArgIfNotEmpty(arguments, key, value, requiredJavaVersion, false);
-    }
-
-    /**
-     * Convenience method to add an argument to the <code>command line</code>
-     * regarding the requested Java version.
-     *
-     * @param arguments           a list of arguments, not null
-     * @param key                 the argument name.
-     * @param value               the argument value to be added.
-     * @param requiredJavaVersion the required Java version, for example 1.31f or 1.4f
-     * @param repeatKey           repeat or not the key in the command line
-     * @see #addArgIfNotEmpty(List, String, String)
-     * @see #isJavaDocVersionAtLeast
-     */
-    private void addArgIfNotEmpty(
-            List<String> arguments, String key, String value, JavaVersion requiredJavaVersion, boolean repeatKey) {
-        if (value != null && !value.isEmpty()) {
-            if (isJavaDocVersionAtLeast(requiredJavaVersion)) {
-                addArgIfNotEmpty(arguments, key, value, repeatKey);
-            } else {
-                if (getLog().isWarnEnabled()) {
-                    getLog().warn(key + " option is not supported on Java version < " + requiredJavaVersion);
-                }
-            }
-        }
     }
 
     /**
@@ -4125,7 +4075,6 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @see <a href="https://docs.oracle.com/javase/7/docs/technotes/guides/javadoc/whatsnew-1.4.html#runningjavadoc">
      *      What s New in Javadoc 1.4
      *      </a>
-     * @see #isJavaDocVersionAtLeast(JavaVersion)
      * @see #ARGFILE_FILE_NAME
      * @see #FILES_FILE_NAME
      */
@@ -5973,10 +5922,6 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         } else {
             getLog().error(message);
         }
-    }
-
-    protected List<MavenProject> getReactorProjects() {
-        return reactorProjects;
     }
 
     /**
