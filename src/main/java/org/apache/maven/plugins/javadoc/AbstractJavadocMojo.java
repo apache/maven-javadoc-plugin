@@ -2978,7 +2978,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         return StringUtils.join(pathParts, File.pathSeparator);
     }
 
-    private Set<String> collectLinks() throws MavenReportException {
+    private Set<String> collectLinks(Set<String> offlineLinkUrls) throws MavenReportException {
         Set<String> links = new LinkedHashSet<>();
 
         addFromBundles(links, JavadocOptions::getLinks);
@@ -2987,8 +2987,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             links.addAll(this.links);
         }
 
-        links.addAll(getDependenciesLinks());
+        links.addAll(getDependenciesLinks(offlineLinkUrls));
 
+        links.removeIf(link -> offlineLinkUrls.contains(cleanUrl(link)));
         return followLinks(links);
     }
 
@@ -3486,35 +3487,23 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * in the project.
      *
      * @param arguments a list of arguments, not null
-     * @throws MavenReportException if any
+     * @param offlineLinksList the validated offline links
      * @see #offlineLinks
      * @see #getModulesLinks()
      * @see <a href="https://docs.oracle.com/javase/7/docs/technotes/tools/windows/javadoc.html#package-list">package-list spec</a>
      */
-    private void addLinkofflineArguments(List<String> arguments, Set<OfflineLink> offlineLinksList)
-            throws MavenReportException {
+    private void addLinkofflineArguments(List<String> arguments, Set<OfflineLink> offlineLinksList) {
         for (OfflineLink offlineLink : offlineLinksList) {
-            String url = offlineLink.getUrl();
-            if (url == null || url.isEmpty()) {
-                continue;
-            }
-            url = cleanUrl(url);
-
-            String location = offlineLink.getLocation();
-            if (location == null || location.isEmpty()) {
-                continue;
-            }
-            if (isValidJavadocLink(location, false)) {
-                // Use splitValue=false to prevent tokenizing on commas,
-                // since -linkoffline takes exactly one URL and one location (single path, not a list).
-                // JDK 11 misparses comma-containing paths in argument files when they are split.
-                addArgIfNotEmpty(
-                        arguments,
-                        "-linkoffline",
-                        JavadocUtil.quotedPathArgument(url) + " " + JavadocUtil.quotedPathArgument(location),
-                        true,
-                        false);
-            }
+            // Use splitValue=false to prevent tokenizing on commas,
+            // since -linkoffline takes exactly one URL and one location (single path, not a list).
+            // JDK 11 misparses comma-containing paths in argument files when they are split.
+            addArgIfNotEmpty(
+                    arguments,
+                    "-linkoffline",
+                    JavadocUtil.quotedPathArgument(cleanUrl(offlineLink.getUrl())) + " "
+                            + JavadocUtil.quotedPathArgument(offlineLink.getLocation()),
+                    true,
+                    false);
         }
     }
 
@@ -3522,6 +3511,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         Set<OfflineLink> offlineLinksList = collectOfflineLinks();
 
         offlineLinksList.addAll(getModulesLinks());
+        offlineLinksList.removeIf(link -> StringUtils.isEmpty(link.getUrl())
+                || StringUtils.isEmpty(link.getLocation())
+                || !isValidJavadocLink(link.getLocation(), false));
 
         return offlineLinksList;
     }
@@ -3542,11 +3534,22 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @param arguments a list of arguments, not null
      * @throws MavenReportException issue while generating report
      * @see #detectLinks
-     * @see #getDependenciesLinks()
+     * @see #getDependenciesLinks(Set)
      * @see <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html#standard-doclet-options">link option</a>
      */
-    private void addLinkArguments(List<String> arguments) throws MavenReportException {
-        Set<String> links = collectLinks();
+    private void addLinkArguments(List<String> arguments, Set<OfflineLink> offlineLinksList)
+            throws MavenReportException {
+        Set<String> offlineLinkUrls = new HashSet<>();
+        if (offlineLinks != null) {
+            // Detected module links for test Javadoc only cover test packages.
+            for (OfflineLink offlineLink : offlineLinks) {
+                if (offlineLinksList.contains(offlineLink)) {
+                    offlineLinkUrls.add(cleanUrl(offlineLink.getUrl()));
+                }
+            }
+        }
+
+        Set<String> links = collectLinks(offlineLinkUrls);
 
         for (String link : links) {
             if (link == null || link.isEmpty()) {
@@ -4551,7 +4554,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
         addArgIf(arguments, keywords, "-keywords");
 
-        addLinkArguments(arguments);
+        addLinkArguments(arguments, offlineLinks);
 
         addLinkofflineArguments(arguments, offlineLinks);
 
@@ -5276,13 +5279,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     /**
      * Using Maven, a Javadoc link is given by <code>${project.url}/apidocs</code>.
      *
+     * @param offlineLinkUrls URLs covered by explicitly configured, valid offline links
      * @return the detected Javadoc links using the Maven conventions for all dependencies defined in the current
      *         project, or in every reactor project when aggregating, or an empty list.
      * @see #detectLinks
      * @see #isValidJavadocLink(String, boolean)
      * @since 2.6
      */
-    private List<String> getDependenciesLinks() {
+    private List<String> getDependenciesLinks(Set<String> offlineLinkUrls) {
         if (!detectLinks) {
             return Collections.emptyList();
         }
@@ -5329,7 +5333,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                 }
             }
 
-            if (url != null && isValidJavadocLink(url, detected)) {
+            if (url != null && !offlineLinkUrls.contains(cleanUrl(url)) && isValidJavadocLink(url, detected)) {
                 getLog().debug("Added Javadoc link: " + url + " for " + artifact.getId());
 
                 dependenciesLinks.add(url);
