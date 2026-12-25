@@ -22,14 +22,9 @@ import javax.inject.Inject;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedList;
-import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
-import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.handler.manager.ArtifactHandlerManager;
 import org.apache.maven.doxia.tools.SiteTool;
 import org.apache.maven.plugins.annotations.Execute;
@@ -38,15 +33,11 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.plugins.javadoc.resolver.ResourceResolver;
-import org.apache.maven.plugins.javadoc.resolver.SourceResolverConfig;
-import org.apache.maven.project.MavenProject;
 import org.apache.maven.project.ProjectBuilder;
 import org.apache.maven.reporting.MavenReportException;
 import org.apache.maven.toolchain.ToolchainManager;
 import org.codehaus.plexus.archiver.manager.ArchiverManager;
-import org.codehaus.plexus.util.StringUtils;
 import org.eclipse.aether.RepositorySystem;
-import org.eclipse.aether.util.filter.ScopeDependencyFilter;
 
 /**
  * Generates documentation for the <code>Java Test code</code> in a <b>NON aggregator</b> project using the standard
@@ -189,41 +180,6 @@ public class TestJavadocReport extends JavadocReport {
     // ----------------------------------------------------------------------
 
     @Override
-    protected List<File> getProjectBuildOutputDirs(MavenProject p) {
-        List<File> dirs = new ArrayList<>();
-        if (StringUtils.isNotEmpty(p.getBuild().getOutputDirectory())) {
-            dirs.add(new File(p.getBuild().getOutputDirectory()));
-        }
-        if (StringUtils.isNotEmpty(p.getBuild().getTestOutputDirectory())) {
-            dirs.add(new File(p.getBuild().getTestOutputDirectory()));
-        }
-
-        return dirs;
-    }
-
-    @Override
-    protected List<String> getProjectSourceRoots(MavenProject p) {
-        if ("pom".equalsIgnoreCase(p.getPackaging())) {
-            return Collections.emptyList();
-        }
-
-        return p.getTestCompileSourceRoots() == null
-                ? Collections.emptyList()
-                : new LinkedList<>(p.getTestCompileSourceRoots());
-    }
-
-    @Override
-    protected List<String> getExecutionProjectSourceRoots(MavenProject p) {
-        if ("pom".equals(p.getExecutionProject().getPackaging().toLowerCase(Locale.ENGLISH))) {
-            return Collections.emptyList();
-        }
-
-        return p.getExecutionProject().getTestCompileSourceRoots() == null
-                ? Collections.emptyList()
-                : new LinkedList<>(p.getExecutionProject().getTestCompileSourceRoots());
-    }
-
-    @Override
     protected File getJavadocDirectory() {
         return testJavadocDirectory;
     }
@@ -241,14 +197,6 @@ public class TestJavadocReport extends JavadocReport {
     @Override
     protected String getWindowtitle() {
         return testWindowtitle;
-    }
-
-    @Override
-    protected ScopeDependencyFilter getDependencyScopeFilter() {
-        return new ScopeDependencyFilter(
-                Arrays.asList(
-                        Artifact.SCOPE_COMPILE, Artifact.SCOPE_PROVIDED, Artifact.SCOPE_SYSTEM, Artifact.SCOPE_TEST),
-                null);
     }
 
     /**
@@ -274,18 +222,6 @@ public class TestJavadocReport extends JavadocReport {
         if (apidocs.isDirectory() && !links.contains("../apidocs")) {
             links.add("../apidocs");
         }
-    }
-
-    /**
-     * Overridden to enable the resolution of -test-sources jar files.
-     *
-     * {@inheritDoc}
-     */
-    @Override
-    protected SourceResolverConfig configureDependencySourceResolution(final SourceResolverConfig config) {
-        return super.configureDependencySourceResolution(config)
-                .withoutCompileSources()
-                .withTestSources();
     }
 
     @Override

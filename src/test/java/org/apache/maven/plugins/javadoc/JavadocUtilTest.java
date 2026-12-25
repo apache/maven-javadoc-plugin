@@ -19,13 +19,19 @@
 package org.apache.maven.plugins.javadoc;
 
 import javax.net.ssl.SSLException;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.MalformedURLException;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URL;
@@ -38,11 +44,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -51,19 +57,17 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.testing.stubs.MavenProjectStub;
-import org.apache.maven.plugins.javadoc.ProxyServer.AuthAsyncProxyServlet;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
-import org.codehaus.plexus.util.FileUtils;
-import org.eclipse.jetty.server.Request;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.server.handler.AbstractHandler;
-import org.eclipse.jetty.server.handler.MovedContextHandler;
-import org.eclipse.jetty.util.ByteArrayISO8859Writer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -72,10 +76,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.apache.maven.api.plugin.testing.MojoExtension.getBasedir;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.abort;
@@ -83,8 +89,11 @@ import static org.junit.jupiter.api.Assumptions.abort;
 /**
  * @author <a href="mailto:vincent.siveton@gmail.com">Vincent Siveton</a>
  */
-@ExtendWith(JavadocUtilTest.AbortWhenRemoteUnreachable.class)
 class JavadocUtilTest {
+    /** Only reachable through a proxy, the .invalid domain never resolves. */
+    private static final URL PACKAGE_LIST = url("http://javadoc.invalid/apidocs/package-list");
+
+    private static final URL NO_PACKAGE_LIST = url("http://javadoc.invalid/apidocs/package-list2");
 
     @Test
     void copyResourceReadsRewrittenJar(@TempDir Path tempDir) throws Exception {
@@ -105,6 +114,14 @@ class JavadocUtilTest {
 
         // Nothing keeps the jar open, so it can be deleted (fails on Windows while it is open).
         Files.delete(jar);
+    }
+
+    private static URL url(String url) {
+        try {
+            return new URL(url);
+        } catch (MalformedURLException e) {
+            throw new IllegalArgumentException(e);
+        }
     }
 
     private static void writeJar(Path jar, String content) throws IOException {
@@ -312,9 +329,9 @@ class JavadocUtilTest {
      * @throws Exception if any
      */
     @Test
+    @ExtendWith(AbortWhenRemoteUnreachable.class)
     void testIsValidPackageList() throws Exception {
         Settings settings = null;
-        Proxy proxy;
 
         URL url = null;
         URL wrongUrl;
@@ -358,106 +375,93 @@ class JavadocUtilTest {
         } catch (IOException e) {
             assertNotNull(e.getMessage());
         }
+    }
 
-        // real proxy
-        AuthAsyncProxyServlet proxyServlet = new AuthAsyncProxyServlet();
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
-            settings = new Settings();
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
-            try {
-                JavadocUtil.isValidPackageList(wrongUrl, settings, false);
-                fail();
-            } catch (IOException e) {
-                assertNotNull(e.getMessage());
-            }
+    @Test
+    void isValidPackageListUsesProxy() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer()) {
+            Settings settings = settingsFor(proxyServer);
+
+            assertTrue(JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
+            assertThrows(
+                    FileNotFoundException.class,
+                    () -> JavadocUtil.isValidPackageList(NO_PACKAGE_LIST, settings, false));
+            assertEquals(2, proxyServer.getRequestCount());
         }
+    }
 
-        Map<String, String> authentications = new HashMap<>();
-        authentications.put("foo", "bar");
-        // wrong auth
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListFailsWithoutProxyCredentials() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
+            Settings settings = settingsFor(proxyServer);
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            settings.addProxy(proxy);
-
-            JavadocUtil.isValidPackageList(url, settings, false);
-            fail();
-        } catch (FileNotFoundException e) {
-            assertNotNull(e.getMessage());
+            assertThatThrownBy(() -> JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, false))
+                    .isInstanceOf(FileNotFoundException.class)
+                    .hasMessageContaining("407");
         }
+    }
 
-        // auth proxy
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListAuthenticatesToProxy() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
+            Settings settings = settingsFor(proxyServer);
+            settings.getProxies().get(0).setUsername("foo");
+            settings.getProxies().get(0).setPassword("bar");
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            settings.addProxy(proxy);
-
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
-
-            try {
-                JavadocUtil.isValidPackageList(wrongUrl, settings, false);
-                fail();
-            } catch (IOException e) {
-                assertNotNull(e.getMessage());
-            }
+            assertTrue(JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
+            assertThrows(
+                    FileNotFoundException.class,
+                    () -> JavadocUtil.isValidPackageList(NO_PACKAGE_LIST, settings, false));
         }
+    }
 
-        // timeout
-        proxyServlet = new AuthAsyncProxyServlet(authentications, 3000); // more than 2000, see fetchURL
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListTimesOut() throws Exception {
+        try (ProxyServer proxyServer = new ProxyServer(null, 3000)) { // more than JavadocUtil.DEFAULT_TIMEOUT
+            Settings settings = settingsFor(proxyServer);
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            settings.addProxy(proxy);
-
-            JavadocUtil.isValidPackageList(url, settings, true);
-            fail();
-        } catch (SocketTimeoutException e) {
-            assertNotNull(e.getMessage());
+            assertThrows(
+                    SocketTimeoutException.class, () -> JavadocUtil.isValidPackageList(PACKAGE_LIST, settings, true));
         }
+    }
 
-        // nonProxyHosts
-        proxyServlet = new AuthAsyncProxyServlet(authentications);
-        try (ProxyServer proxyServer = new ProxyServer(proxyServlet)) {
-            proxyServer.start();
+    @Test
+    void isValidPackageListHonorsNonProxyHosts() throws Exception {
+        HttpServer server = startServer(exchange -> {
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        try (ProxyServer proxyServer = new ProxyServer()) {
+            Settings settings = settingsFor(proxyServer);
+            settings.getProxies().get(0).setNonProxyHosts("localhost");
 
-            settings = new Settings();
-            proxy = new Proxy();
-            proxy.setActive(true);
-            proxy.setHost(proxyServer.getHostName());
-            proxy.setPort(proxyServer.getPort());
-            proxy.setProtocol("http");
-            proxy.setUsername("foo");
-            proxy.setPassword("bar");
-            proxy.setNonProxyHosts("maven.apache.org");
-            settings.addProxy(proxy);
-
-            assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
+            assertTrue(JavadocUtil.isValidPackageList(new URL(urlOf(server), "/package-list"), settings, false));
+            assertEquals(0, proxyServer.getRequestCount());
+        } finally {
+            server.stop(0);
         }
+    }
+
+    private static Settings settingsFor(ProxyServer proxyServer) {
+        Proxy proxy = new Proxy();
+        proxy.setActive(true);
+        proxy.setHost(proxyServer.getHostName());
+        proxy.setPort(proxyServer.getPort());
+        proxy.setProtocol("http");
+        Settings settings = new Settings();
+        settings.addProxy(proxy);
+        return settings;
+    }
+
+    private static HttpServer startServer(HttpHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", handler);
+        server.start();
+        return server;
+    }
+
+    private static URL urlOf(HttpServer server) throws IOException {
+        return new URL("http", "localhost", server.getAddress().getPort(), "");
     }
 
     @Test
@@ -466,33 +470,31 @@ class JavadocUtilTest {
         CountDownLatch firstTwoRequestsStarted = new CountDownLatch(2);
         CountDownLatch releaseFirstTwoRequests = new CountDownLatch(1);
         ExecutorService validationExecutor = Executors.newSingleThreadExecutor();
-        Server server = new Server(0);
-        server.setHandler(new AbstractHandler() {
-            @Override
-            public void handle(
-                    String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                    throws IOException {
-                if (requests.incrementAndGet() <= 2) {
-                    firstTwoRequestsStarted.countDown();
-                    try {
-                        releaseFirstTwoRequests.await(10, TimeUnit.SECONDS);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                    baseRequest.setHandled(true);
-                    return;
+        ExecutorService serverExecutor = Executors.newFixedThreadPool(3);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/package-list", exchange -> {
+            if (requests.incrementAndGet() <= 2) {
+                firstTwoRequestsStarted.countDown();
+                try {
+                    releaseFirstTwoRequests.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
                 }
+                return;
+            }
 
-                response.setStatus(HttpServletResponse.SC_OK);
-                response.setContentType("text/plain");
-                response.getWriter().write("org.example\n");
-                baseRequest.setHandled(true);
+            byte[] content = "org.example\n".getBytes(StandardCharsets.US_ASCII);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, content.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(content);
             }
         });
-
         server.start();
-        URL url = new URL(
-                "http://localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort() + "/package-list");
+        URL url = new URL(urlOf(server), "/package-list");
         try {
             Future<Boolean> validation =
                     validationExecutor.submit(() -> JavadocUtil.isValidPackageList(url, null, true, 2));
@@ -510,7 +512,8 @@ class JavadocUtilTest {
             assertEquals(3, requests.get(), "two retries should follow the first socket timeout");
         } finally {
             releaseFirstTwoRequests.countDown();
-            stopSilently(server);
+            server.stop(0);
+            serverExecutor.shutdownNow();
             validationExecutor.shutdownNow();
         }
     }
@@ -531,44 +534,19 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrl() throws Exception {
-        Server server = null;
-        Server redirectServer = null;
+        HttpServer target = startServer(JavadocUtilTest::sendHelloWorld);
+        HttpServer server = startServer(exchange -> {
+            exchange.getResponseHeaders().add("Location", urlOf(target) + "/");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
         try {
-            redirectServer = new Server(0);
-            redirectServer.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-                    response.setStatus(HttpServletResponse.SC_OK);
-                    ByteArrayISO8859Writer writer = new ByteArrayISO8859Writer(100);
-                    writer.write("<html>Hello world</html>");
-                    writer.flush();
-                    response.setContentLength(writer.size());
-                    OutputStream out = response.getOutputStream();
-                    writer.writeTo(out);
-                    out.close();
-                    writer.close();
-                }
-            });
-            redirectServer.start();
+            URL redirectUrl = JavadocUtil.getRedirectUrl(urlOf(server), new Settings());
 
-            server = new Server(0);
-            MovedContextHandler handler = new MovedContextHandler();
-            int redirectPort = ((ServerConnector) redirectServer.getConnectors()[0]).getLocalPort();
-            handler.setNewContextURL("http://localhost:" + redirectPort);
-            server.setHandler(handler);
-            server.start();
-
-            URL url = new URI("http://localhost:"
-                            + ((ServerConnector) redirectServer.getConnectors()[0]).getLocalPort())
-                    .toURL();
-            URL redirectUrl = JavadocUtil.getRedirectUrl(url, new Settings());
-
-            assertTrue(redirectUrl.toString().startsWith("http://localhost:" + redirectPort));
+            assertThat(redirectUrl.toString()).startsWith(urlOf(target).toString());
         } finally {
-            stopSilently(server);
-            stopSilently(redirectServer);
+            server.stop(0);
+            target.stop(0);
         }
     }
 
@@ -577,34 +555,14 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrlWithNoRedirects() throws Exception {
-        Server server = null;
+        HttpServer server = startServer(JavadocUtilTest::sendHelloWorld);
         try {
-            server = new Server(0);
-            server.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-                    response.setStatus(HttpServletResponse.SC_OK);
-                    ByteArrayISO8859Writer writer = new ByteArrayISO8859Writer(100);
-                    writer.write("<html>Hello world</html>");
-                    writer.flush();
-                    response.setContentLength(writer.size());
-                    OutputStream out = response.getOutputStream();
-                    writer.writeTo(out);
-                    out.close();
-                    writer.close();
-                }
-            });
-            server.start();
+            URL url = urlOf(server);
 
-            URL url =
-                    new URI("http://localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort()).toURL();
-            URL redirectUrl = JavadocUtil.getRedirectUrl(url, new Settings());
-
-            assertEquals(url.toURI(), redirectUrl.toURI());
+            assertEquals(
+                    url.toURI(), JavadocUtil.getRedirectUrl(url, new Settings()).toURI());
         } finally {
-            stopSilently(server);
+            server.stop(0);
         }
     }
 
@@ -614,31 +572,22 @@ class JavadocUtilTest {
      */
     @Test
     void testGetRedirectUrlVerifyHeaders() throws Exception {
-        Server server = null;
+        HttpServer server = startServer(exchange -> {
+            exchange.sendResponseHeaders(exchange.getRequestHeaders().containsKey("Accept") ? 200 : 403, -1);
+            exchange.close();
+        });
         try {
-            server = new Server(0);
-            server.setHandler(new AbstractHandler() {
-                @Override
-                public void handle(
-                        String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response)
-                        throws IOException {
-
-                    if (request.getHeader("Accept") == null) {
-                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                    } else {
-                        response.setStatus(HttpServletResponse.SC_OK);
-                    }
-                    response.getOutputStream().close();
-                }
-            });
-            server.start();
-
-            URL url =
-                    new URI("http://localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort()).toURL();
-            JavadocUtil.getRedirectUrl(url, new Settings());
+            JavadocUtil.getRedirectUrl(urlOf(server), new Settings());
         } finally {
-            stopSilently(server);
+            server.stop(0);
         }
+    }
+
+    private static void sendHelloWorld(HttpExchange exchange) throws IOException {
+        byte[] content = "<html>Hello world</html>".getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200, content.length);
+        exchange.getResponseBody().write(content);
+        exchange.close();
     }
 
     /**
@@ -653,13 +602,13 @@ class JavadocUtilTest {
 
         File output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, null);
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "excluded-dir1", "sample-excluded1.gif")
                                 .toFile(),
@@ -670,7 +619,7 @@ class JavadocUtilTest {
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "excluded-dir1", "excluded-dir2", "included-dir1", "included-dir2");
 
         input = new File(getBasedir(), "src/test/resources/unit/docfiles-test/docfiles/");
@@ -678,21 +627,93 @@ class JavadocUtilTest {
 
         output = new File(getBasedir(), "target/test/unit/docfiles-test/target/output");
         if (output.exists()) {
-            FileUtils.deleteDirectory(output);
+            deleteRecursively(output);
         }
         assertTrue(output.mkdirs());
 
         JavadocUtil.copyJavadocResources(output, input, "excluded-dir1:excluded-dir2");
 
-        assertThat(FileUtils.getFiles(output, null, null, false))
+        assertThat(filesUnder(output))
                 .containsExactlyInAnyOrder(
                         Paths.get("test", "doc-files", "included-dir1", "sample-included1.gif")
                                 .toFile(),
                         Paths.get("test", "doc-files", "included-dir2", "sample-included2.gif")
                                 .toFile());
 
-        assertThat(FileUtils.getDirectoryNames(new File(output, "test/doc-files"), null, null, false))
+        assertThat(directoriesUnder(new File(output, "test/doc-files")))
                 .containsExactlyInAnyOrder("", "included-dir1", "included-dir2");
+    }
+
+    @Test
+    void copyJavadocResourcesSkipsVcsIgnoreFiles(@TempDir Path tempDir) throws Exception {
+        Path input = tempDir.resolve("input");
+        Path docFiles = Files.createDirectories(input.resolve("test/doc-files"));
+        Files.write(docFiles.resolve("sample.gif"), new byte[] {1});
+        Files.write(docFiles.resolve(".gitignore"), new byte[] {1});
+        Files.write(docFiles.resolve(".cvsignore"), new byte[] {1});
+        Path output = Files.createDirectories(tempDir.resolve("output"));
+
+        JavadocUtil.copyJavadocResources(output.toFile(), input.toFile(), null);
+
+        assertThat(output.resolve("test/doc-files/sample.gif")).exists();
+        assertThat(output.resolve("test/doc-files/.gitignore")).doesNotExist();
+        assertThat(output.resolve("test/doc-files/.cvsignore")).doesNotExist();
+    }
+
+    /**
+     * Excluded doc-files subdirectories must be skipped while copying, not deleted from the output afterwards:
+     * the output may already hold generated javadoc whose path matches the exclude pattern.
+     *
+     * @throws Exception if any
+     */
+    @Test
+    void testCopyJavadocResourcesKeepsExistingOutput() throws Exception {
+        File input = new File(getBasedir(), "src/test/resources/unit/resources-with-excludes-test/src/main/javadoc");
+        assertThat(input).exists();
+
+        File output = new File(getBasedir(), "target/test/unit/resources-with-excludes-test/target/output");
+        if (output.exists()) {
+            deleteRecursively(output);
+        }
+        // javadoc output of a previous run for the package resources.test
+        File generated = new File(output, "resources/test/App.html");
+        assertTrue(generated.getParentFile().mkdirs());
+        assertTrue(generated.createNewFile());
+
+        JavadocUtil.copyJavadocResources(output, input, "test");
+
+        assertThat(generated).exists();
+        assertThat(filesUnder(output))
+                .containsExactlyInAnyOrder(
+                        Paths.get("resources", "test", "App.html").toFile(),
+                        Paths.get("resources", "test2", "doc-files", "maven-feather.png")
+                                .toFile());
+    }
+
+    private static List<File> filesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isRegularFile)
+                    .map(path -> dir.toPath().relativize(path).toFile())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static List<String> directoriesUnder(File dir) throws IOException {
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            return walk.filter(Files::isDirectory)
+                    .map(path -> dir.toPath().relativize(path).toString())
+                    .collect(Collectors.toList());
+        }
+    }
+
+    private static void deleteRecursively(File dir) throws IOException {
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(dir.toPath())) {
+            paths = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        }
+        for (Path path : paths) {
+            Files.delete(path);
+        }
     }
 
     /**
@@ -806,16 +827,6 @@ class JavadocUtilTest {
         assertThat(includedFiles.toArray(new String[0])).isEqualTo(fileList);
     }
 
-    private void stopSilently(Server server) {
-        try {
-            if (server != null) {
-                server.stop();
-            }
-        } catch (Exception e) {
-            // ignored
-        }
-    }
-
     @Test
     void testQuotedArgument() {
 
@@ -835,6 +846,25 @@ class JavadocUtilTest {
         String value = "     *.internal:org.acme.exclude1.*:\n       org.acme.exclude2\n       ";
         List<String> values = JavadocUtil.toList(value);
         assertThat(values).containsExactly("*.internal", "org.acme.exclude1.*", "org.acme.exclude2");
+    }
+
+    /**
+     * MJAVADOC-624: a Java 9+ module jar used as a taglet artifact carries a module-info.class entry.
+     * Loading it as a class throws NoClassDefFoundError ("module-info is not a class because access_flag
+     * ACC_MODULE is set"), which must not abort taglet auto-detection for the jar's real classes.
+     */
+    @Test
+    void getTagletClassNamesSkipsModuleInfo(@TempDir Path tempDir) throws Exception {
+        Path jar = tempDir.resolve("taglet-module.jar");
+        try (OutputStream out = Files.newOutputStream(jar);
+                JarOutputStream jarOut = new JarOutputStream(out)) {
+            jarOut.putNextEntry(new ZipEntry("module-info.class"));
+            jarOut.closeEntry();
+        }
+
+        List<String> tagletClasses = JavadocUtil.getTagletClassNames(jar.toFile());
+
+        assertTrue(tagletClasses.isEmpty());
     }
 
     /**
@@ -863,5 +893,120 @@ class JavadocUtilTest {
         assertEquals("8", JavadocUtil.toReleaseArgument("8"));
         assertEquals("17", JavadocUtil.toReleaseArgument("17"));
         assertEquals("1.10", JavadocUtil.toReleaseArgument("1.10"));
+    }
+
+    @Test
+    void toCommandLineStringQuotesArgumentsAShellWouldSplit() {
+        assertEquals("javadoc @options", JavadocUtil.toCommandLineString(Arrays.asList("javadoc", "@options")));
+        assertEquals(
+                "\"C:\\Program Files\\jdk\\bin\\javadoc.exe\" -J-Xmx1g",
+                JavadocUtil.toCommandLineString(Arrays.asList("C:\\Program Files\\jdk\\bin\\javadoc.exe", "-J-Xmx1g")));
+        assertEquals("\"a\\\"b\"", JavadocUtil.toCommandLineString(Collections.singletonList("a\"b")));
+        assertEquals("\"a b\"", JavadocUtil.toCommandLineString(Collections.singletonList("\"a b\"")));
+        assertEquals("it's \"'x y'\"", JavadocUtil.toCommandLineString(Arrays.asList("it's", "'x y'")));
+        assertEquals(" a", JavadocUtil.toCommandLineString(Arrays.asList("", "a")));
+        assertEquals(
+                "\"-J-Dhttp.nonProxyHosts=a.example.com|*.example.com\"",
+                JavadocUtil.toCommandLineString(
+                        Collections.singletonList("-J-Dhttp.nonProxyHosts=a.example.com|*.example.com")));
+    }
+
+    @Test
+    void executeReturnsExitCodeAndOutput(@TempDir Path workingDirectory) throws IOException {
+        String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+
+        JavadocUtil.ProcessResult version = JavadocUtil.execute(Arrays.asList(java, "-version"), workingDirectory);
+        assertEquals(0, version.getExitCode());
+        assertThat(version.getErr()).contains("version").endsWith(System.lineSeparator());
+        assertThat(version.getOut()).isEmpty();
+
+        JavadocUtil.ProcessResult missingClass = JavadocUtil.execute(
+                Arrays.asList(java, "-cp", workingDirectory.toString(), "NoSuchMainClass"), workingDirectory);
+        assertEquals(1, missingClass.getExitCode());
+        assertThat(missingClass.getErr()).contains("NoSuchMainClass");
+    }
+
+    @Test
+    void invokeMavenRunsFailedBuildOnce(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Scanning for projects...");
+
+        assertThat(e).hasMessageContaining("consult the invoker log file");
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run");
+    }
+
+    @Test
+    void invokeMavenRetriesWhenJvmDoesNotStart(@TempDir Path tempDir) throws Exception {
+        MojoExecutionException e = invokeFailingMaven(tempDir, "Could not create the Java Virtual Machine.");
+
+        assertThat(e).hasMessage(JavadocUtil.ERROR_INIT_VM);
+        assertThat(tempDir.resolve("runs.txt")).hasContent("run\nrun");
+    }
+
+    /**
+     * Invokes a Maven that adds a line to {@code runs.txt} in the project directory, prints the message and fails.
+     */
+    private static MojoExecutionException invokeFailingMaven(Path tempDir, String message) throws IOException {
+        Path bin = Files.createDirectories(tempDir.resolve("maven/bin"));
+        Path mvn = bin.resolve("mvn");
+        Files.write(mvn, Arrays.asList("#!/bin/sh", "echo run >> runs.txt", "echo '" + message + "'", "exit 1"));
+        assertTrue(mvn.toFile().setExecutable(true));
+        Files.write(
+                bin.resolve("mvn.cmd"),
+                Arrays.asList("@echo off", "echo run>> runs.txt", "echo " + message, "exit /b 1"));
+        Path pom = Files.createFile(tempDir.resolve("pom.xml"));
+
+        String mavenHome = System.getProperty("maven.home");
+        System.setProperty("maven.home", tempDir.resolve("maven").toString());
+        try {
+            return assertThrows(
+                    MojoExecutionException.class,
+                    () -> JavadocUtil.invokeMaven(
+                            null,
+                            tempDir.toFile(),
+                            pom.toFile(),
+                            Collections.singletonList("javadoc:javadoc"),
+                            null,
+                            tempDir.resolve("invoker.txt").toFile(),
+                            null,
+                            null,
+                            null,
+                            null));
+        } finally {
+            if (mavenHome == null) {
+                System.clearProperty("maven.home");
+            } else {
+                System.setProperty("maven.home", mavenHome);
+            }
+        }
+    }
+
+    @Test
+    void isValidPackageListClosesConnectionOnHttpError() throws Exception {
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            CompletableFuture<Boolean> closedByClient = CompletableFuture.supplyAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    socket.setSoTimeout(5000);
+                    BufferedReader request = new BufferedReader(
+                            new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    while (!request.readLine().isEmpty()) {
+                        // skip the request headers
+                    }
+                    socket.getOutputStream()
+                            .write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                                    .getBytes(StandardCharsets.US_ASCII));
+                    // the connection is kept alive until the client closes it
+                    return request.read() == -1;
+                } catch (SocketTimeoutException e) {
+                    return false;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+
+            URL url = new URL("http", server.getInetAddress().getHostAddress(), server.getLocalPort(), "/package-list");
+            assertThrows(FileNotFoundException.class, () -> JavadocUtil.isValidPackageList(url, null, false));
+
+            assertTrue(closedByClient.get(10, TimeUnit.SECONDS));
+        }
     }
 }

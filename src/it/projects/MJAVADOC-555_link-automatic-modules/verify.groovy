@@ -18,13 +18,15 @@
  */
 
 def classFile
-int javaVersion = System.getProperty( "java.specification.version" ) as Integer
-if ( javaVersion >= 11 ) {
- classFile = new File( basedir, 'target/reports/apidocs/jul_to_slf4j/com/testcase/Testcase.html')
+int javaVersion = System.getProperty("java.specification.version") as Integer
+if (javaVersion >= 11) {
+    classFile = new File(basedir, 'target/reports/apidocs/jul_to_slf4j/com/testcase/Testcase.html')
 } else {
- classFile = new File( basedir, 'target/reports/apidocs/com/testcase/Testcase.html')
+    classFile = new File(basedir, 'target/reports/apidocs/com/testcase/Testcase.html')
 }
 assert classFile.exists() : "Can't locate ${classFile}"
+
+def guavaVersion = (new File(basedir, 'pom.xml').text =~ /<guava.version>([^<]+)<\/guava.version>/)[0][1]
 
 def p = /<a href="([^"]+)"(?:[^>]+)>Multimap<\/a>/
 
@@ -32,12 +34,14 @@ def m = classFile.text =~ p
 
 assert m.hasGroup()
 try {
-  // https://bugs.openjdk.java.net/browse/JDK-8232438
-  // As of Java 15 ?is-external=true is removed
-  assert m[0][1].startsWith('https://guava.dev/releases/32.0.0-jre/api/docs/com/google/common/collect/Multimap.html')
+    // https://bugs.openjdk.java.net/browse/JDK-8232438
+    // As of Java 15 ?is-external=true is removed
+    assert m[0][1].startsWith("https://guava.dev/releases/${guavaVersion}/api/docs/com/google/common/collect/Multimap.html")
 }
 catch(IndexOutOfBoundsException ioobe) {
-  // seems to happen with some Java 11 releases...
-  if ( javaVersion != 11 ) { throw ioobe }
+    // seems to happen with some Java 11 releases...
+    if ( javaVersion != 11 ) {
+        throw ioobe
+    }
 }
 
