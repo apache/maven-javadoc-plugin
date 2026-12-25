@@ -1613,7 +1613,8 @@ public class JavadocUtil {
      * @return a reader for the content of the URL
      * @throws IOException if the content cannot be read; the client is still open then
      */
-    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient, int retryCount) throws IOException {
+    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient, int retryCount)
+            throws IOException {
         ClassicHttpResponse response;
         HttpClientContext httpContext = HttpClientContext.create();
         int retries = 0;
@@ -1630,7 +1631,11 @@ public class JavadocUtil {
         }
 
         int status = response.getCode();
-        if (status != HttpStatus.SC_OK) {
+        if (status >= HttpStatus.SC_SERVER_ERROR || status == HttpStatus.SC_TOO_MANY_REQUESTS) {
+            // says nothing about the resource, the next request may succeed
+            throw new IOException(
+                    "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
+        } else if (status != HttpStatus.SC_OK) {
             throw new FileNotFoundException(
                     "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
         } else {

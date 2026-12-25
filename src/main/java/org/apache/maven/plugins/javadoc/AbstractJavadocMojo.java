@@ -19,6 +19,7 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -53,6 +54,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -124,6 +126,7 @@ import org.codehaus.plexus.util.xml.XmlStreamWriter;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
+import org.eclipse.aether.SessionData;
 import org.eclipse.aether.artifact.ArtifactTypeRegistry;
 import org.eclipse.aether.artifact.DefaultArtifact;
 import org.eclipse.aether.collection.CollectRequest;
@@ -5503,7 +5506,17 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @since 2.6
      */
     protected boolean isValidJavadocLink(String link, boolean detecting) {
+        final Map<String, Boolean> checkedLinks = getCheckedLinks(link);
+        boolean answered = true;
         try {
+            final Boolean checked = checkedLinks.get(link);
+            if (checked != null) {
+                if (checked) {
+                    return true;
+                }
+                throw new FileNotFoundException(link);
+            }
+
             final URI packageListUri;
             final URI elementListUri;
 
@@ -5532,14 +5545,23 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
             try {
                 if (JavadocUtil.isValidElementList(elementListUri.toURL(), settings, validateLinks, linkRetryCount)) {
+                    checkedLinks.put(link, true);
                     return true;
                 }
+            } catch (FileNotFoundException e) {
+                // ignore this because it is optional
             } catch (IOException e) {
                 // ignore this because it is optional
+                answered = false;
             }
 
             if (JavadocUtil.isValidPackageList(packageListUri.toURL(), settings, validateLinks, linkRetryCount)) {
+                checkedLinks.put(link, true);
                 return true;
+            }
+
+            if (answered) {
+                checkedLinks.put(link, false);
             }
 
             if (getLog().isErrorEnabled()) {
@@ -5563,6 +5585,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             }
             return false;
         } catch (IOException e) {
+            if (answered && e instanceof FileNotFoundException) {
+                checkedLinks.put(link, false);
+            }
             if (getLog().isErrorEnabled()) {
                 if (detecting) {
                     getLog().warn("Error fetching link: " + link + ". Ignored it.");
@@ -5572,6 +5597,26 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             }
             return false;
         }
+    }
+
+    /**
+     * The modules of a build mostly share their links, so the answer of a server is kept for the whole build. A server
+     * that could not be reached is asked again by the next module, and local directories are never remembered because
+     * another module may still create them.
+     *
+     * @param link not null
+     * @return the links checked so far in this build, never null; not shared for a link that must not be remembered
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Boolean> getCheckedLinks(String link) {
+        String lowerCaseLink = link.trim().toLowerCase(Locale.ENGLISH);
+        if (repoSession == null || !(lowerCaseLink.startsWith("http:") || lowerCaseLink.startsWith("https:"))) {
+            return new HashMap<>();
+        }
+        String key = AbstractJavadocMojo.class.getName() + ".checkedLinks." + validateLinks;
+        SessionData data = repoSession.getData();
+        data.set(key, null, new ConcurrentHashMap<String, Boolean>());
+        return (Map<String, Boolean>) data.get(key);
     }
 
     /**
