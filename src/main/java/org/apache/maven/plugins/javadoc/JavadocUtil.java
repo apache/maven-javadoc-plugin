@@ -1601,7 +1601,11 @@ public class JavadocUtil {
         }
 
         int status = response.getCode();
-        if (status != HttpStatus.SC_OK) {
+        if (status >= HttpStatus.SC_SERVER_ERROR || status == HttpStatus.SC_TOO_MANY_REQUESTS) {
+            // says nothing about the resource, the next request may succeed
+            throw new IOException(
+                    "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
+        } else if (status != HttpStatus.SC_OK) {
             throw new FileNotFoundException(
                     "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
         } else {

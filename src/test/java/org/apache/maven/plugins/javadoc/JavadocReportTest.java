@@ -30,9 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
@@ -865,7 +863,7 @@ class JavadocReportTest {
     @Test
     void testProxyWithDummy(JavadocReport mojo) throws Exception {
 
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         Settings settings = new Settings();
         Proxy proxy = new Proxy();
@@ -911,16 +909,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testRealProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // real proxy
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet();
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer()) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -955,10 +947,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 
@@ -971,18 +959,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testAuthProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // auth proxy
-        Map<String, String> authentications = new HashMap<>();
-        authentications.put("foo", "bar");
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet(authentications);
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -1019,10 +999,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 

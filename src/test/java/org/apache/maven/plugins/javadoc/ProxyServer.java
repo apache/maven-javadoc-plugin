@@ -18,188 +18,98 @@
  */
 package org.apache.maven.plugins.javadoc;
 
-import javax.servlet.ServletException;
-import javax.servlet.ServletRequest;
-import javax.servlet.ServletResponse;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
-
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
-import org.eclipse.jetty.proxy.AsyncProxyServlet;
-import org.eclipse.jetty.proxy.ConnectHandler;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.servlet.ServletContextHandler;
-import org.eclipse.jetty.servlet.ServletHolder;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 
 /**
- * A Proxy server.
+ * An HTTP proxy that answers every request itself: any <code>package-list</code> exists, everything else is not found.
  *
- * @author <a href="mailto:vincent.siveton@gmail.com">Vincent Siveton</a>
  * @since 2.6
  */
 class ProxyServer implements AutoCloseable {
-    private Server proxyServer;
+    private final HttpServer server;
 
-    private ServerConnector serverConnector;
+    private final String credentials;
+
+    private final long delay;
+
+    private final AtomicInteger requests = new AtomicInteger();
 
     /**
-     * @param proxyServlet the wanted auth proxy servlet
+     * Starts a proxy without authentication.
      */
-    ProxyServer(AuthAsyncProxyServlet proxyServlet) {
-        this(null, 0, proxyServlet);
+    ProxyServer() throws IOException {
+        this(null, 0);
     }
 
     /**
-     * @param hostName the server name
-     * @param port the server port
-     * @param proxyServlet the wanted auth proxy servlet
+     * Starts a proxy.
+     *
+     * @param credentials the required <code>user:password</code>, or null for no authentication
+     * @param delay the time in milliseconds to wait before each answer
      */
-    ProxyServer(String hostName, int port, AuthAsyncProxyServlet proxyServlet) {
-        proxyServer = new Server();
+    ProxyServer(String credentials, long delay) throws IOException {
+        this.credentials = credentials;
+        this.delay = delay;
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", this::handle);
+        server.start();
+    }
 
-        serverConnector = new ServerConnector(proxyServer);
-        serverConnector.setHost(InetAddress.getLoopbackAddress().getHostName());
-        serverConnector.setReuseAddress(true);
-        serverConnector.setPort(0);
+    String getHostName() {
+        return server.getAddress().getHostString();
+    }
 
-        proxyServer.addConnector(serverConnector);
-
-        // Setup proxy handler to handle CONNECT methods
-        ConnectHandler proxy = new ConnectHandler();
-        proxyServer.setHandler(proxy);
-
-        // Setup proxy servlet
-        ServletContextHandler context = new ServletContextHandler(proxy, "/", true, false);
-        ServletHolder appServletHolder = new ServletHolder(proxyServlet);
-        context.addServlet(appServletHolder, "/*");
+    int getPort() {
+        return server.getAddress().getPort();
     }
 
     /**
-     * @return the host name
+     * @return the number of requests received so far
      */
-    public String getHostName() {
-        return serverConnector.getHost() == null
-                ? InetAddress.getLoopbackAddress().getHostName()
-                : serverConnector.getHost();
-    }
-
-    /**
-     * @return the host port
-     */
-    public int getPort() {
-        return serverConnector.getLocalPort();
-    }
-
-    /**
-     * @throws Exception if any
-     */
-    public void start() throws Exception {
-        if (proxyServer != null) {
-            proxyServer.start();
-        }
+    int getRequestCount() {
+        return requests.get();
     }
 
     @Override
-    public void close() throws Exception {
-        this.stop();
+    public void close() {
+        server.stop(0);
     }
 
-    /**
-     * @throws Exception if any
-     */
-    public void stop() throws Exception {
-        if (proxyServer != null) {
-            proxyServer.stop();
+    private void handle(HttpExchange exchange) throws IOException {
+        requests.incrementAndGet();
+        try {
+            Thread.sleep(delay);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
-        proxyServer = null;
+
+        if (!isAuthorized(exchange)) {
+            exchange.getResponseHeaders().add("Proxy-Authenticate", "Basic realm=\"Proxy\"");
+            exchange.sendResponseHeaders(407, -1);
+        } else if (exchange.getRequestURI().getPath().endsWith("/package-list")) {
+            byte[] content = "org.example\n".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, content.length);
+            exchange.getResponseBody().write(content);
+        } else {
+            exchange.sendResponseHeaders(404, -1);
+        }
+        // unlike exchange.close(), this keeps the connection open for the authenticated retry on Java 8 and 11
+        exchange.getResponseBody().close();
     }
 
-    /**
-     * A proxy servlet with authentication support.
-     */
-    static class AuthAsyncProxyServlet extends AsyncProxyServlet {
-        private Map<String, String> authentications;
-
-        private long sleepTime = 0;
-
-        /**
-         * Constructor for non authentication servlet.
-         */
-        AuthAsyncProxyServlet() {
-            super();
+    private boolean isAuthorized(HttpExchange exchange) {
+        if (credentials == null) {
+            return true;
         }
-
-        /**
-         * Constructor for authentication servlet.
-         *
-         * @param authentications a map of user/password
-         */
-        AuthAsyncProxyServlet(Map<String, String> authentications) {
-            this();
-
-            this.authentications = authentications;
-        }
-
-        /**
-         * Constructor for authentication servlet.
-         *
-         * @param authentications a map of user/password
-         * @param sleepTime a positive time to sleep the service thread (for timeout)
-         */
-        AuthAsyncProxyServlet(Map<String, String> authentications, long sleepTime) {
-            this();
-            this.authentications = authentications;
-            this.sleepTime = sleepTime;
-        }
-
-        /** {@inheritDoc} */
-        @Override
-        public void service(ServletRequest req, ServletResponse res) throws ServletException, IOException {
-            final HttpServletRequest request = (HttpServletRequest) req;
-            final HttpServletResponse response = (HttpServletResponse) res;
-
-            if (this.authentications != null && !this.authentications.isEmpty()) {
-                String proxyAuthorization = request.getHeader("Proxy-Authorization");
-                if (proxyAuthorization != null && proxyAuthorization.startsWith("Basic ")) {
-                    String proxyAuth = proxyAuthorization.substring("Basic ".length());
-                    String authorization = new String(Base64.getDecoder().decode(proxyAuth), StandardCharsets.UTF_8);
-
-                    String[] authTokens = authorization.split(":");
-                    String user = authTokens[0];
-                    String password = authTokens[1];
-
-                    if (this.authentications.get(user) == null) {
-                        throw new IllegalArgumentException(user + " not found in the map!");
-                    }
-
-                    if (sleepTime > 0) {
-                        try {
-                            Thread.sleep(sleepTime);
-                        } catch (InterruptedException e) {
-                            // nop
-                        }
-                    }
-                    String authPass = this.authentications.get(user);
-                    if (password.equals(authPass)) {
-                        // could throw exceptions...
-                        super.service(req, res);
-                        return;
-                    }
-                }
-
-                // Proxy-Authenticate Basic realm="CCProxy Authorization"
-                response.addHeader("Proxy-Authenticate", "Basic realm=\"Jetty Proxy Authorization\"");
-                response.setStatus(HttpServletResponse.SC_PROXY_AUTHENTICATION_REQUIRED);
-                return;
-            }
-
-            super.service(req, res);
-        }
+        String expected = "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+        return expected.equals(exchange.getRequestHeaders().getFirst("Proxy-Authorization"));
     }
 }

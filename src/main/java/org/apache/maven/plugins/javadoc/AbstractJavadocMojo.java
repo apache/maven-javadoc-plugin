@@ -19,6 +19,7 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -53,6 +54,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -125,6 +127,7 @@ import org.codehaus.plexus.util.xml.XmlStreamWriter;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
+import org.eclipse.aether.SessionData;
 import org.eclipse.aether.artifact.ArtifactTypeRegistry;
 import org.eclipse.aether.artifact.DefaultArtifact;
 import org.eclipse.aether.collection.CollectRequest;
@@ -2328,11 +2331,34 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     }
 
     /**
+     * Returns the resolved artifacts of the direct dependencies of the given project, in declaration order.
+     * Replaces the deprecated {@code MavenProject.getDependencyArtifacts()}.
+     */
+    private static Set<Artifact> getDirectDependencyArtifacts(MavenProject mavenProject) {
+        Set<Artifact> resolved = mavenProject.getArtifacts();
+        if (resolved == null || resolved.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Map<String, Artifact> byKey = new HashMap<>();
+        for (Artifact artifact : resolved) {
+            byKey.put(artifact.getDependencyConflictId(), artifact);
+        }
+        Set<Artifact> result = new LinkedHashSet<>();
+        for (Dependency dependency : mavenProject.getDependencies()) {
+            Artifact artifact = byKey.get(dependency.getManagementKey());
+            if (artifact != null) {
+                result.add(artifact);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Returns an ArtifactFilter that only includes direct dependencies of this project
      * (verified via groupId and artifactId).
      */
     private TransformableFilter createDependencyArtifactFilter() {
-        Set<Artifact> dependencyArtifacts = project.getDependencyArtifacts();
+        Set<Artifact> dependencyArtifacts = getDirectDependencyArtifacts(project);
 
         List<String> artifactPatterns = new ArrayList<>(dependencyArtifacts.size());
         for (Artifact artifact : dependencyArtifacts) {
@@ -5191,7 +5217,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         getLog().debug("Trying to add links for modules...");
 
         Set<String> dependencyArtifactIds = new HashSet<>();
-        final Set<Artifact> dependencyArtifacts = project.getDependencyArtifacts();
+        final Set<Artifact> dependencyArtifacts = getDirectDependencyArtifacts(project);
         for (Artifact artifact : dependencyArtifacts) {
             // test-scoped modules can only be referenced from test Javadoc
             if (isTest() || !Artifact.SCOPE_TEST.equals(artifact.getScope())) {
@@ -5303,10 +5329,10 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         final Set<Artifact> dependencies = new LinkedHashSet<>();
         if (isAggregator()) {
             for (MavenProject reactorProject : reactorProjects) {
-                dependencies.addAll(reactorProject.getDependencyArtifacts());
+                dependencies.addAll(getDirectDependencyArtifacts(reactorProject));
             }
         } else {
-            dependencies.addAll(project.getDependencyArtifacts());
+            dependencies.addAll(getDirectDependencyArtifacts(project));
         }
         for (Artifact artifact : dependencies) {
             if (artifact.getFile() == null || !artifact.getFile().exists()) {
@@ -5505,7 +5531,17 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @since 2.6
      */
     protected boolean isValidJavadocLink(String link, boolean detecting) {
+        final Map<String, Boolean> checkedLinks = getCheckedLinks(link);
+        boolean answered = true;
         try {
+            final Boolean checked = checkedLinks.get(link);
+            if (checked != null) {
+                if (checked) {
+                    return true;
+                }
+                throw new FileNotFoundException(link);
+            }
+
             final URI packageListUri;
             final URI elementListUri;
 
@@ -5534,14 +5570,23 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
             try {
                 if (JavadocUtil.isValidElementList(elementListUri.toURL(), settings, validateLinks)) {
+                    checkedLinks.put(link, true);
                     return true;
                 }
+            } catch (FileNotFoundException e) {
+                // ignore this because it is optional
             } catch (IOException e) {
                 // ignore this because it is optional
+                answered = false;
             }
 
             if (JavadocUtil.isValidPackageList(packageListUri.toURL(), settings, validateLinks)) {
+                checkedLinks.put(link, true);
                 return true;
+            }
+
+            if (answered) {
+                checkedLinks.put(link, false);
             }
 
             if (getLog().isErrorEnabled()) {
@@ -5565,6 +5610,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             }
             return false;
         } catch (IOException e) {
+            if (answered && e instanceof FileNotFoundException) {
+                checkedLinks.put(link, false);
+            }
             if (getLog().isErrorEnabled()) {
                 if (detecting) {
                     getLog().warn("Error fetching link: " + link + ". Ignored it.");
@@ -5574,6 +5622,26 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             }
             return false;
         }
+    }
+
+    /**
+     * The modules of a build mostly share their links, so the answer of a server is kept for the whole build. A server
+     * that could not be reached is asked again by the next module, and local directories are never remembered because
+     * another module may still create them.
+     *
+     * @param link not null
+     * @return the links checked so far in this build, never null; not shared for a link that must not be remembered
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Boolean> getCheckedLinks(String link) {
+        String lowerCaseLink = link.trim().toLowerCase(Locale.ENGLISH);
+        if (repoSession == null || !(lowerCaseLink.startsWith("http:") || lowerCaseLink.startsWith("https:"))) {
+            return new HashMap<>();
+        }
+        String key = AbstractJavadocMojo.class.getName() + ".checkedLinks." + validateLinks;
+        SessionData data = repoSession.getData();
+        data.set(key, null, new ConcurrentHashMap<String, Boolean>());
+        return (Map<String, Boolean>) data.get(key);
     }
 
     /**
