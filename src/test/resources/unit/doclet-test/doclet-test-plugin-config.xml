@@ -44,7 +44,6 @@ under the License.
           </docletArtifact>
           <useStandardDocletOptions>false</useStandardDocletOptions>
           <breakiterator>false</breakiterator>
-          <old>false</old>
           <show>protected</show>
           <quiet>true</quiet>
           <verbose>false</verbose>

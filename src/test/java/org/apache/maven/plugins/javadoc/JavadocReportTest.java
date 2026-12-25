@@ -32,10 +32,8 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
@@ -50,7 +48,10 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.javadoc.options.JavadocOptions;
 import org.apache.maven.plugins.javadoc.options.OfflineLink;
+import org.apache.maven.plugins.javadoc.options.Taglet;
+import org.apache.maven.plugins.javadoc.resolver.JavadocBundle;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
@@ -358,7 +359,7 @@ class JavadocReportTest {
     @Basedir("/unit/custom-configuration")
     @Test
     void testCustomConfiguration(JavadocReport mojo) throws Exception {
-        Path ordinaryApi = new File(getBasedir(), "ordinary-api").toPath();
+        Path ordinaryApi = new File(getBasedir(), "ordinary,api").toPath();
         Files.createDirectories(ordinaryApi);
         Files.write(
                 ordinaryApi.resolve("package-list"), Collections.singletonList("example.api"), StandardCharsets.UTF_8);
@@ -461,8 +462,7 @@ class JavadocReportTest {
         assertTrue(str.toUpperCase(Locale.ENGLISH).contains("MAVEN JAVADOC PLUGIN TEST"));
 
         // footer
-        if (JavaVersion.JAVA_VERSION.isBefore("16-ea")
-                && !System.getProperty("java.vm.name").contains("OpenJ9")) {
+        if (JavaVersion.JAVA_VERSION.isBefore("16-ea")) {
             assertTrue(str.toUpperCase(Locale.ENGLISH).contains("MAVEN JAVADOC PLUGIN TEST FOOTER"));
         }
 
@@ -580,6 +580,27 @@ class JavadocReportTest {
         } else {
             assertThat(apidocs.resolve("element-list")).exists();
         }
+    }
+
+    /**
+     * Method to test when the path to the project sources has a comma (,)
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "commapath-test-plugin-config.xml")
+    @Basedir("/unit/commapath,test")
+    @Test
+    void testCommaPath(JavadocReport mojo) throws Exception {
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+
+        // package level generated javadoc files
+        assertThat(apidocs.resolve("commapath/test/App.html")).exists();
+
+        // project level generated javadoc files
+        assertThat(apidocs.resolve("index-all.html")).exists();
+        assertThat(apidocs.resolve("index.html")).exists();
     }
 
     /**
@@ -752,8 +773,17 @@ class JavadocReportTest {
     @Basedir("/unit/resources-with-excludes-test")
     @Test
     void testJavadocResourcesWithExcludes(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
         mojo.execute();
+        assertJavadocResourcesWithExcludes();
 
+        // the second run finds the javadoc up to date and must leave the generated pages in place
+        mojo.execute();
+        assertJavadocResourcesWithExcludes();
+        verify(log).debug("Skipping javadoc generation, everything is up to date.");
+    }
+
+    private void assertJavadocResourcesWithExcludes() throws IOException {
         Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
 
         Path app = apidocs.resolve("resources/test/App.html");
@@ -876,24 +906,18 @@ class JavadocReportTest {
         assertThat(overview).exists();
         String content = readFile(overview);
         assertThat(content)
-                .contains("Top - Copyright &#169; All rights reserved.")
-                .contains("Header - Copyright &#169; All rights reserved.");
-        // IBM dist of adopt-openj9 does not support the footer param
-        if (!System.getProperty("java.vm.name").contains("OpenJ9")) {
-            assertThat(content).contains("Footer - Copyright &#169; All rights reserved.");
-        }
+                .contains("Top - Maven Javadoc Plugin test &#169;")
+                .contains("Header - Maven Javadoc Plugin test &#169;");
+        assertThat(content).contains("Footer - Maven Javadoc Plugin test &#169;");
 
         Path packageSummary = apidocs.resolve("jdk6/test/package-summary.html");
         assertThat(packageSummary).exists();
         content = readFile(packageSummary);
         assertThat(content)
-                .contains("Top - Copyright &#169; All rights reserved.")
-                .contains("Header - Copyright &#169; All rights reserved.");
+                .contains("Top - Maven Javadoc Plugin test &#169;")
+                .contains("Header - Maven Javadoc Plugin test &#169;");
 
-        // IBM dist of adopt-openj9 does not support the footer param
-        if (!System.getProperty("java.vm.name").contains("OpenJ9")) {
-            assertThat(content).contains("Footer - Copyright &#169; All rights reserved.");
-        }
+        assertThat(content).contains("Footer - Maven Javadoc Plugin test &#169;");
     }
 
     /**
@@ -906,7 +930,7 @@ class JavadocReportTest {
     @Test
     void testProxyWithDummy(JavadocReport mojo) throws Exception {
 
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         Settings settings = new Settings();
         Proxy proxy = new Proxy();
@@ -931,11 +955,7 @@ class JavadocReportTest {
         assertThat(commandLine).exists();
         String readed = readFile(commandLine);
         assertThat(readed).contains("-J-Dhttp.proxyHost=127.0.0.1").contains("-J-Dhttp.proxyPort=80");
-        if (SystemUtils.IS_OS_WINDOWS) {
-            assertThat(readed).contains(" -J-Dhttp.nonProxyHosts=\"www.google.com^|*.somewhere.com\" ");
-        } else {
-            assertThat(readed).contains(" \"-J-Dhttp.nonProxyHosts=\\\"www.google.com^|*.somewhere.com\\\"\" ");
-        }
+        assertThat(readed).contains(" \"-J-Dhttp.nonProxyHosts=www.google.com|*.somewhere.com\" ");
 
         Path options = new File(getBasedir(), "/target/site/apidocs/options").toPath();
         assertThat(options).exists();
@@ -956,16 +976,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testRealProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // real proxy
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet();
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer()) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -1000,10 +1014,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 
@@ -1016,18 +1026,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testAuthProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // auth proxy
-        Map<String, String> authentications = new HashMap<>();
-        authentications.put("foo", "bar");
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet(authentications);
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -1064,10 +1066,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 
@@ -1132,7 +1130,6 @@ class JavadocReportTest {
     @Test
     void testValidateOptionsWrongLocale(JavadocReport mojo) throws Exception {
         mojo.execute();
-        assertTrue(true, "No wrong locale catch");
     }
 
     /**
@@ -1175,6 +1172,31 @@ class JavadocReportTest {
                 .contains("org.codehaus.plexus.javadoc.PlexusConfigurationTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusRequirementTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusComponentTaglet");
+    }
+
+    @InjectMojo(goal = "javadoc", pom = "default-configuration-plugin-config.xml")
+    @Basedir("/unit/default-configuration")
+    @Test
+    void testTagletsFromDependencyBundle(JavadocReport mojo) throws Exception {
+        Taglet taglet = new Taglet();
+        taglet.setTagletClass("org.example.BundleTaglet");
+        JavadocOptions options = new JavadocOptions();
+        options.addTaglet(taglet);
+
+        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        setVariableValueToObject(mojo, "includeDependencySources", true);
+        setVariableValueToObject(
+                mojo, "sourceDependencyCacheDir", new File(getBasedir(), "target/distro-javadoc-sources"));
+        setVariableValueToObject(
+                mojo, "dependencyJavadocBundles", Collections.singletonList(new JavadocBundle(options, null)));
+        // the taglet class does not exist, only the options are of interest
+        setVariableValueToObject(mojo, "failOnError", false);
+
+        mojo.execute();
+
+        assertThat(new File(mojo.getPluginReportOutputDirectory(), "options"))
+                .content()
+                .containsPattern("-taglet\\R'org.example.BundleTaglet'");
     }
 
     /**
@@ -1370,5 +1392,180 @@ class JavadocReportTest {
         optionsContent = readFile(options);
         assertTrue(optionsContent.contains("-helpfile"));
         assertTrue(optionsContent.contains("'" + help.toFile().getAbsolutePath().replaceAll("\\\\", "/") + "'"));
+    }
+
+    /**
+     * Package names in <code>excludePackageNames</code> may use a leading wildcard, span several lines
+     * and end with a separator (MJAVADOC-384).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "exclude-package-names-test-plugin-config.xml")
+    @Basedir("/unit/exclude-package-names-test")
+    @Test
+    void testExcludePackageNamesWildcard(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+
+        assertThat(apidocs.resolve("com/foo/bar/Api.html")).exists();
+        assertThat(apidocs.resolve("com/foo/bar/internal/Api.html")).exists();
+
+        assertThat(apidocs.resolve("com/foo/bar/impl/NotApi.html")).doesNotExist();
+        assertThat(apidocs.resolve("com/foo/bar/internal/NotApi.html")).doesNotExist();
+        assertThat(apidocs.resolve("com/foo/bar/internal/other/NotApi.html")).doesNotExist();
+    }
+
+    /**
+     * <code>nooverview</code> only conflicts with an <code>overview</code> file that exists; the default
+     * value of <code>overview</code> must not trigger the conflict (MJAVADOC-590).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "nooverview-test-plugin-config.xml")
+    @Basedir("/unit/nooverview-test")
+    @Test
+    void testNoOverview(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        assertThat(apidocs.resolve("com/example/MJavaDoc590.html")).exists();
+        assertThat(apidocs.resolve("overview.html")).doesNotExist();
+        assertThat(readFile(apidocs.resolve("options"))).contains("-nooverview");
+    }
+
+    /**
+     * The year in the default <code>bottom</code> text comes from <code>project.build.outputTimestamp</code>
+     * when it is set, so that the generated javadoc is reproducible (MJAVADOC-619).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "copyright-year-test-plugin-config.xml")
+    @Basedir("/unit/copyright-year-test")
+    @Test
+    void testBottomYearFromOutputTimestamp(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path options = new File(getBasedir(), "/target/site/apidocs/options").toPath();
+        assertThat(readFile(options)).contains("'Copyright &#169; 2020. All rights reserved.'");
+    }
+
+    /**
+     * A tag head or placement spanning several lines is passed to javadoc as one quoted argument
+     * (MJAVADOC-672).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "tag-multiline-test-plugin-config.xml")
+    @Basedir("/unit/tag-multiline-test")
+    @Test
+    void testTagMultiline(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        assertThat(apidocs.resolve("foo/Bar.html")).exists();
+
+        String options = readFile(apidocs.resolve("options"));
+        JavaVersion javadocVersion = getVariableValueFromObject(mojo, "javadocRuntimeVersion");
+        if (javadocVersion.isBefore("9")) {
+            // the line break and the indentation of the second line collapse into whitespace
+            assertThat(options.replaceAll("\\s+", " "))
+                    .contains("what is to be done in the present code fragment; jopas only");
+        } else {
+            assertThat(options)
+                    .contains("what is to be done in the present code fragment; \\" + LINE_SEPARATOR
+                            + "                jopas only");
+        }
+    }
+
+    /**
+     * Every <code>addStylesheets</code> entry is referenced once from the generated pages (MJAVADOC-625).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "addstylesheets-test-plugin-config.xml")
+    @Basedir("/unit/addstylesheets-test")
+    @Test
+    void testAddStylesheets(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        Path html = apidocs.resolve("com/example/MJavaDoc625.html");
+        assertThat(html).exists();
+
+        JavaVersion javadocVersion = getVariableValueFromObject(mojo, "javadocRuntimeVersion");
+        if (javadocVersion.isBefore("10")) {
+            // the option is skipped (with a warning) on javadoc tools that do not know it
+            assertThat(readFile(apidocs.resolve("options"))).doesNotContain("--add-stylesheet");
+        } else {
+            assertThat(readFile(html))
+                    .containsOnlyOnce("addstylesheet.css")
+                    .containsOnlyOnce("addstylesheets1.css")
+                    .containsOnlyOnce("addstylesheets2.css");
+        }
+    }
+
+    /**
+     * <code>--add-stylesheet</code> follows the javadoc tool version, not the JVM running Maven.
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "addstylesheets-test-plugin-config.xml")
+    @Basedir("/unit/addstylesheets-test")
+    @Test
+    void testAddStylesheetsOnJavadoc9(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        setVariableValueToObject(mojo, "javadocVersion", "9");
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        assertThat(readFile(apidocs.resolve("options"))).doesNotContain("--add-stylesheet");
+    }
+
+    /**
+     * <code>sourcepath</code> accepts the path separator of the other platform (MJAVADOC-262).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "wrong-path-separator-test-plugin-config.xml")
+    @Basedir("/unit/wrong-path-separator-test")
+    @Test
+    void testSourcepathWithWrongPathSeparator(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        String wrongPathSeparator = File.pathSeparatorChar == ';' ? ":" : ";";
+        setVariableValueToObject(
+                mojo,
+                "sourcepath",
+                new File(getBasedir(), "src/main/java").getAbsolutePath()
+                        + wrongPathSeparator
+                        + new File(getBasedir(), "src/test/java").getAbsolutePath());
+
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        assertThat(apidocs.resolve("com/mycompany/myapp/App.html")).exists();
+        assertThat(apidocs.resolve("com/mycompany/myapp/AppTest.html")).exists();
+    }
+
+    /**
+     * Resources are copied from a <code>javadocDirectory</code> other than the default (MJAVADOC-278).
+     *
+     * @throws Exception if any
+     */
+    @InjectMojo(goal = "javadoc", pom = "javadoc-directory-test-plugin-config.xml")
+    @Basedir("/unit/javadoc-directory-test")
+    @Test
+    void testJavadocDirectoryResources(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
+        mojo.execute();
+
+        Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
+        assertThat(apidocs.resolve("com/mycompany/myapp/App.html")).exists();
+        assertThat(apidocs.resolve("resources/extra.css")).exists();
     }
 }

@@ -23,6 +23,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.jar.JarOutputStream;
 
@@ -32,6 +33,7 @@ import org.apache.maven.api.plugin.testing.MojoTest;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.handler.DefaultArtifactHandler;
+import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Model;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
@@ -64,13 +66,13 @@ public class TestJavadocReportTest {
 
         mojo.execute();
 
-        File generatedFile = new File(getBasedir(), "/target/site/testapidocs/maven/AppTest.html");
+        Path generatedFile = Paths.get(getBasedir()).resolve("target/site/testapidocs/maven/AppTest.html");
         assertThat(generatedFile).exists();
 
         // -classpath
         // '/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/target/test/unit/test-javadoc-test/target/classes:/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/target/test/unit/test-javadoc-test/target/test-classes:/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/src/test/resources/unit/test-javadoc-test/junit/junit/3.8.1/junit-3.8.1.jar'
 
-        File options = new File(getBasedir(), "/target/site/testapidocs/options");
+        Path options = Paths.get(getBasedir()).resolve("target/site/testapidocs/options");
         assertThat(options).content().contains("test-dependency-1.2.3.jar");
     }
 
@@ -104,7 +106,13 @@ public class TestJavadocReportTest {
         module.setArtifact(artifact);
         mojo.reactorProjects = Collections.singletonList(module);
         mojo.getProject().setArtifacts(Collections.singleton(artifact));
-        mojo.getProject().setDependencyArtifacts(Collections.singleton(artifact));
+        Dependency dependency = new Dependency();
+        dependency.setGroupId(artifact.getGroupId());
+        dependency.setArtifactId(artifact.getArtifactId());
+        dependency.setVersion(artifact.getVersion());
+        dependency.setType(artifact.getType());
+        dependency.setScope(artifact.getScope());
+        mojo.getProject().getModel().addDependency(dependency);
 
         String mainUrl = moduleDir.toUri().toString() + "apidocs";
         DependencyLink mainLink = new DependencyLink();
