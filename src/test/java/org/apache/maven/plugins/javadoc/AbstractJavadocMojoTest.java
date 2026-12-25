@@ -58,6 +58,17 @@ class AbstractJavadocMojoTest {
     }
 
     @Test
+    void detectedLinkIgnoresTheFragmentOfTheProjectUrl() {
+        MavenProject project = new MavenProject();
+
+        project.setUrl("https://assertj.github.io/doc/#assertj-core");
+        assertThat(AbstractJavadocMojo.getJavadocLink(project)).isEqualTo("https://assertj.github.io/doc/apidocs");
+
+        project.setUrl("https://example.org/project/");
+        assertThat(AbstractJavadocMojo.getJavadocLink(project)).isEqualTo("https://example.org/project/apidocs");
+    }
+
+    @Test
     void testMJAVADOC432DetectLinksMessages() {
         Log log = mock(Log.class);
         when(log.isErrorEnabled()).thenReturn(true);
