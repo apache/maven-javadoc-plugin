@@ -4607,8 +4607,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
         addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(taglet));
         addTaglets(arguments);
-        addTagletsFromTagletArtifacts(arguments);
-        addArgIfNotEmpty(arguments, "-tagletpath", JavadocUtil.quotedPathArgument(getTagletPath()));
+        String tagletPath = getTagletPath();
+        addTagletsFromTagletArtifacts(arguments, tagletPath);
+        addArgIfNotEmpty(arguments, "-tagletpath", JavadocUtil.quotedPathArgument(tagletPath));
 
         addTags(arguments);
 
@@ -4708,10 +4709,11 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * Auto-detect taglets class name from <code>tagletArtifacts</code> and add them to arguments.
      *
      * @param arguments not null
+     * @param tagletPath the path with the taglets and their dependencies, may be empty
      * @throws MavenReportException if any
-     * @see JavadocUtil#getTagletClassNames(File)
+     * @see JavadocUtil#getTagletClassNames(File, String...)
      */
-    private void addTagletsFromTagletArtifacts(List<String> arguments) throws MavenReportException {
+    private void addTagletsFromTagletArtifacts(List<String> arguments, String tagletPath) throws MavenReportException {
         Set<TagletArtifact> tArtifacts = new LinkedHashSet<>();
         if (tagletArtifacts != null && tagletArtifacts.length > 0) {
             tArtifacts.addAll(Arrays.asList(tagletArtifacts));
@@ -4752,7 +4754,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
             List<String> tagletClasses;
             try {
-                tagletClasses = JavadocUtil.getTagletClassNames(new File(tagletJar));
+                tagletClasses = JavadocUtil.getTagletClassNames(new File(tagletJar), JavadocUtil.splitPath(tagletPath));
             } catch (IOException e) {
                 if (getLog().isWarnEnabled()) {
                     getLog().warn("Unable to auto-detect Taglet class names from '" + tagletJar
@@ -4771,13 +4773,13 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     getLog().debug("ClassNotFoundException: " + e.getMessage(), e);
                 }
                 continue;
-            } catch (NoClassDefFoundError e) {
+            } catch (LinkageError e) {
                 if (getLog().isWarnEnabled()) {
                     getLog().warn("Unable to auto-detect Taglet class names from '" + tagletJar
                             + "'. Try to specify them with <taglets/>.");
                 }
                 if (getLog().isDebugEnabled()) {
-                    getLog().debug("NoClassDefFoundError: " + e.getMessage(), e);
+                    getLog().debug("LinkageError: " + e.getMessage(), e);
                 }
                 continue;
             }
