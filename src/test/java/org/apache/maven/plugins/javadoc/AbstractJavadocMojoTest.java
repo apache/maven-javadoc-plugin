@@ -19,10 +19,16 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import com.sun.net.httpserver.HttpServer;
 import org.apache.maven.artifact.handler.ArtifactHandler;
 import org.apache.maven.artifact.handler.manager.ArtifactHandlerManager;
 import org.apache.maven.execution.MavenSession;
@@ -31,6 +37,7 @@ import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.plugins.javadoc.options.OfflineLink;
 import org.apache.maven.project.MavenProject;
 import org.apache.maven.reporting.MavenReportException;
+import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
 import org.eclipse.aether.resolution.ArtifactRequest;
@@ -97,6 +104,71 @@ class AbstractJavadocMojoTest {
                 .isFalse();
         assertThat(mojo.isValidJavadocLink("http://commons.apache.org/proper/commons-lang/apidocs", false))
                 .isTrue();
+    }
+
+    @Test
+    void linksAreCheckedOncePerBuild() throws Exception {
+        try (LinkServer server = new LinkServer()) {
+            Log log = useSessionAndLog();
+
+            server.status = 200;
+            assertThat(mojo.isValidJavadocLink(server.url("/valid"), true)).isTrue();
+            assertThat(mojo.isValidJavadocLink(server.url("/valid"), true)).isTrue();
+            assertThat(server.requests).containsExactly("/valid/element-list");
+
+            server.requests.clear();
+            server.status = 404;
+            assertThat(mojo.isValidJavadocLink(server.url("/missing"), true)).isFalse();
+            assertThat(mojo.isValidJavadocLink(server.url("/missing"), true)).isFalse();
+            assertThat(server.requests).containsExactly("/missing/element-list", "/missing/package-list");
+            verify(log, times(2)).warn("Error fetching link: " + server.url("/missing") + ". Ignored it.");
+        }
+    }
+
+    @Test
+    void linksAreCheckedAgainAfterServerError() throws Exception {
+        try (LinkServer server = new LinkServer()) {
+            useSessionAndLog();
+
+            server.status = 503;
+            assertThat(mojo.isValidJavadocLink(server.url("/api"), true)).isFalse();
+            server.status = 200;
+            assertThat(mojo.isValidJavadocLink(server.url("/api"), true)).isTrue();
+        }
+    }
+
+    private Log useSessionAndLog() throws Exception {
+        DefaultRepositorySystemSession repoSession = new DefaultRepositorySystemSession();
+        setVariableValueToObject(mojo, "repoSession", repoSession);
+        Log log = mock(Log.class);
+        when(log.isErrorEnabled()).thenReturn(true);
+        mojo.setLog(log);
+        return log;
+    }
+
+    private static class LinkServer implements AutoCloseable {
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private final HttpServer server;
+        private volatile int status;
+
+        LinkServer() throws IOException {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server.createContext("/", exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                exchange.sendResponseHeaders(status, -1);
+                exchange.close();
+            });
+            server.start();
+        }
+
+        String url(String path) {
+            return "http://localhost:" + server.getAddress().getPort() + path;
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
     }
 
     @Test

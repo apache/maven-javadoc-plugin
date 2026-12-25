@@ -28,7 +28,7 @@ class EncodingUtils {
      * Compute the encoding that Javadoc expects for reading and writing of data
      *
      * @return the expected encoding
-     * @since 3.12.1
+     * @since 3.13.0
      */
     public static Charset getExpectedEncoding() {
         if (JavaVersion.JAVA_SPECIFICATION_VERSION.isAtLeast("9")

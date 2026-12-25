@@ -26,6 +26,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.UnsupportedEncodingException;
@@ -70,25 +71,22 @@ import org.apache.hc.client5.http.auth.Credentials;
 import org.apache.hc.client5.http.auth.CredentialsStore;
 import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.cookie.StandardCookieSpec;
 import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.client5.http.protocol.RedirectLocations;
-import org.apache.hc.client5.http.socket.ConnectionSocketFactory;
-import org.apache.hc.client5.http.socket.PlainConnectionSocketFactory;
-import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactory;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.HttpStatus;
-import org.apache.hc.core5.http.config.Registry;
-import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.io.CloseMode;
 import org.apache.maven.executor.ExecutorException;
 import org.apache.maven.executor.ExecutorRequest;
 import org.apache.maven.executor.ExecutorResult;
@@ -99,11 +97,6 @@ import org.apache.maven.project.MavenProject;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
-import org.codehaus.plexus.util.DirectoryScanner;
-import org.codehaus.plexus.util.FileUtils;
-import org.codehaus.plexus.util.cli.CommandLineException;
-import org.codehaus.plexus.util.cli.CommandLineUtils;
-import org.codehaus.plexus.util.cli.Commandline;
 
 /**
  * Set of utilities methods for Javadoc.
@@ -276,7 +269,8 @@ public class JavadocUtil {
 
     /**
      * Convenience method that copies all <code>doc-files</code> directories from <code>javadocDir</code> to the
-     * <code>outputDirectory</code>.
+     * <code>outputDirectory</code>, skipping the excluded subdirectories. Existing entries of the
+     * <code>outputDirectory</code> that match an exclusion are not removed.
      *
      * @param outputDirectory the output directory
      * @param javadocDir the javadoc directory
@@ -290,7 +284,10 @@ public class JavadocUtil {
             return;
         }
 
-        List<String> excludes = new ArrayList<>(Arrays.asList(FileUtils.getDefaultExcludes()));
+        List<String> excludes = new ArrayList<>(AntPatternScanner.DEFAULT_EXCLUDES);
+        // plexus-utils 4.1.0 no longer excludes these by default
+        excludes.add("**/.gitignore");
+        excludes.add("**/.cvsignore");
 
         if (excludedocfilessubdir != null && !excludedocfilessubdir.isEmpty()) {
             StringTokenizer st = new StringTokenizer(excludedocfilessubdir, ":");
@@ -301,22 +298,28 @@ public class JavadocUtil {
             }
         }
 
-        List<String> docFiles = FileUtils.getDirectoryNames(
-                javadocDir, "resources,**/doc-files", String.join(",", excludes), false, true);
+        List<String> excludesPatterns = AntPatternScanner.split(String.join(",", excludes));
+        List<String> docFiles = new AntPatternScanner(Arrays.asList("resources", "**/doc-files"), excludesPatterns)
+                .scan(javadocDir.toPath())
+                .getIncludedDirectories();
         for (String docFile : docFiles) {
-            File docFileOutput = new File(outputDirectory, docFile);
-            Files.createDirectories(Paths.get(docFileOutput.getAbsolutePath()));
-            FileUtils.copyDirectoryStructure(new File(javadocDir, docFile), docFileOutput);
-            List<String> files = FileUtils.getFileAndDirectoryNames(
-                    docFileOutput, String.join(",", excludes), null, true, true, true, true);
-            for (String filename : files) {
-                File file = new File(filename);
-
-                if (file.isDirectory()) {
-                    FileUtils.deleteDirectory(file);
-                } else {
-                    file.delete();
-                }
+            Path docFileSource = javadocDir.toPath().resolve(docFile);
+            Path docFileOutput = outputDirectory.toPath().resolve(docFile);
+            Files.createDirectories(docFileOutput);
+            // Skip excluded entries while copying rather than deleting them from the output afterwards:
+            // the output directory may already hold generated javadoc that matches an exclude pattern.
+            AntPatternScanner docFileScanner = new AntPatternScanner(null, excludesPatterns).scan(docFileSource);
+            for (String dirName : docFileScanner.getIncludedDirectories()) {
+                Files.createDirectories(docFileOutput.resolve(dirName));
+            }
+            for (String fileName : docFileScanner.getIncludedFiles()) {
+                Path target = docFileOutput.resolve(fileName);
+                Files.createDirectories(target.getParent());
+                Files.copy(
+                        docFileSource.resolve(fileName),
+                        target,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.COPY_ATTRIBUTES);
             }
         }
     }
@@ -424,18 +427,13 @@ public class JavadocUtil {
             List<String> sourceFileIncludes,
             List<String> sourceFileExcludes,
             Collection<String> excludePackages) {
-        DirectoryScanner ds = new DirectoryScanner();
         if (sourceFileIncludes == null) {
             sourceFileIncludes = Collections.singletonList("**/*.java");
         }
-        ds.setIncludes(sourceFileIncludes.toArray(new String[0]));
-        if (sourceFileExcludes != null && !sourceFileExcludes.isEmpty()) {
-            ds.setExcludes(sourceFileExcludes.toArray(new String[0]));
-        }
-        ds.setBasedir(sourceDirectory);
-        ds.scan();
-
-        String[] fileList = ds.getIncludedFiles();
+        String[] fileList = new AntPatternScanner(sourceFileIncludes, sourceFileExcludes)
+                .scan(sourceDirectory.toPath())
+                .getIncludedFiles()
+                .toArray(new String[0]);
 
         List<String> files = new ArrayList<>();
         if (fileList.length != 0) {
@@ -454,39 +452,31 @@ public class JavadocUtil {
      *
      * @param javadocExe not null file
      * @return the javadoc version as float
-     * @throws IOException if javadocExe is null, doesn't exist or is not a file
-     * @throws CommandLineException if any
+     * @throws IOException if javadocExe is null, doesn't exist or is not a file, or if it cannot be run
      * @throws IllegalArgumentException if no output was found in the command line
      * @throws PatternSyntaxException if the output contains a syntax error in the regular-expression pattern.
      * @see #extractJavadocVersion(String)
      */
-    protected static JavaVersion getJavadocVersion(File javadocExe)
-            throws IOException, CommandLineException, IllegalArgumentException {
+    protected static JavaVersion getJavadocVersion(File javadocExe) throws IOException, IllegalArgumentException {
         if ((javadocExe == null) || (!javadocExe.exists()) || (!javadocExe.isFile())) {
             throw new IOException("The javadoc executable '" + javadocExe + "' doesn't exist or is not a file. ");
         }
 
-        Commandline cmd = new Commandline();
-        cmd.setExecutable(javadocExe.getAbsolutePath());
-        cmd.setWorkingDirectory(javadocExe.getParentFile());
-        cmd.createArg().setValue("-J-version");
+        List<String> cmd = Arrays.asList(javadocExe.getAbsolutePath(), "-J-version");
+        ProcessResult result = execute(cmd, javadocExe.getParentFile().toPath());
 
-        CommandLineUtils.StringStreamConsumer out = new JavadocOutputStreamConsumer();
-        CommandLineUtils.StringStreamConsumer err = new JavadocOutputStreamConsumer();
-
-        int exitCode = CommandLineUtils.executeCommandLine(cmd, out, err);
-        String errOutput = err.getOutput(); // non-null
-        if (exitCode != 0) {
-            StringBuilder msg = new StringBuilder("Exit code: " + exitCode + " - " + errOutput);
+        String errOutput = result.getErr();
+        if (result.getExitCode() != 0) {
+            StringBuilder msg = new StringBuilder("Exit code: " + result.getExitCode() + " - " + errOutput);
             msg.append('\n');
-            msg.append("Command line was:").append(CommandLineUtils.toString(cmd.getCommandline()));
-            throw new CommandLineException(msg.toString());
+            msg.append("Command line was:").append(toCommandLineString(cmd));
+            throw new IOException(msg.toString());
         }
 
         if (!errOutput.isEmpty()) {
             return JavaVersion.parse(extractJavadocVersion(errOutput));
         } else {
-            String outOutput = out.getOutput(); // non-null
+            String outOutput = result.getOut();
             if (!outOutput.isEmpty()) {
                 return JavaVersion.parse(extractJavadocVersion(outOutput));
             }
@@ -674,39 +664,36 @@ public class JavadocUtil {
     protected static List<String> getTagletClassNames(File jarFile)
             throws IOException, ClassNotFoundException, NoClassDefFoundError {
         List<String> classes = getClassNamesFromJar(jarFile);
-        URLClassLoader cl;
+        URL[] urls;
+        ClassLoader parent;
 
         // Needed to find com.sun.tools.doclets.Taglet class
         File tools = new File(System.getProperty("java.home"), "../lib/tools.jar");
         if (tools.exists() && tools.isFile()) {
-            cl = new URLClassLoader(
-                    new URL[] {jarFile.toURI().toURL(), tools.toURI().toURL()}, null);
+            urls = new URL[] {jarFile.toURI().toURL(), tools.toURI().toURL()};
+            parent = null;
         } else {
-            cl = new URLClassLoader(new URL[] {jarFile.toURI().toURL()}, ClassLoader.getSystemClassLoader());
+            urls = new URL[] {jarFile.toURI().toURL()};
+            parent = ClassLoader.getSystemClassLoader();
         }
 
         List<String> tagletClasses = new ArrayList<>();
 
-        Class<?> tagletClass;
-
-        try {
-            tagletClass = cl.loadClass("com.sun.tools.doclets.Taglet");
-        } catch (ClassNotFoundException e) {
-            tagletClass = cl.loadClass("jdk.javadoc.doclet.Taglet");
-        }
-
-        for (String s : classes) {
-            Class<?> c = cl.loadClass(s);
-
-            if (tagletClass.isAssignableFrom(c) && !Modifier.isAbstract(c.getModifiers())) {
-                tagletClasses.add(c.getName());
+        try (URLClassLoader cl = new URLClassLoader(urls, parent)) {
+            Class<?> tagletClass;
+            try {
+                tagletClass = cl.loadClass("com.sun.tools.doclets.Taglet");
+            } catch (ClassNotFoundException e) {
+                tagletClass = cl.loadClass("jdk.javadoc.doclet.Taglet");
             }
-        }
 
-        try {
-            cl.close();
-        } catch (IOException ex) {
-            // no big deal
+            for (String s : classes) {
+                Class<?> c = cl.loadClass(s);
+
+                if (tagletClass.isAssignableFrom(c) && !Modifier.isAbstract(c.getModifiers())) {
+                    tagletClasses.add(c.getName());
+                }
+            }
         }
 
         return tagletClasses;
@@ -838,43 +825,40 @@ public class JavadocUtil {
         }
         ExecutorResult result = invoke(log, new File(mavenHome), request, invokerLog, goals, properties, null);
 
-        if (!result.success()) {
-            try {
-                String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
+        if (!result.success() && isJvmInitError(invokerLog)) {
+            if (log != null) {
+                log.error("Error occurred during initialization of VM, trying to use an empty MAVEN_OPTS...");
 
-                // see DefaultMaven
-                if (!invokerLogContent.contains("Scanning for projects...")
-                        || invokerLogContent.contains(OutOfMemoryError.class.getName())) {
-                    if (log != null) {
-                        log.error("Error occurred during initialization of VM, trying to use an empty MAVEN_OPTS...");
-
-                        if (log.isDebugEnabled()) {
-                            log.debug("Reinvoking Maven for the goals: " + goals + " with an empty MAVEN_OPTS...");
-                        }
-                    }
+                if (log.isDebugEnabled()) {
+                    log.debug("Reinvoking Maven for the goals: " + goals + " with an empty MAVEN_OPTS...");
                 }
-            } catch (IOException e) {
-                // ignore
             }
             result = invoke(log, new File(mavenHome), request, invokerLog, goals, properties, "");
         }
 
         if (!result.success()) {
-            try {
-                String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
-
-                // see DefaultMaven
-                if (!invokerLogContent.contains("Scanning for projects...")
-                        || invokerLogContent.contains(OutOfMemoryError.class.getName())) {
-                    throw new MojoExecutionException(ERROR_INIT_VM);
-                }
-
-                throw new MojoExecutionException(
-                        "Error when invoking Maven, consult the invoker log file: " + invokerLog.getAbsolutePath());
-            } catch (IOException ex) {
-                // ignore
+            if (isJvmInitError(invokerLog)) {
+                throw new MojoExecutionException(ERROR_INIT_VM);
             }
-            throw new MojoExecutionException(ERROR_INIT_VM);
+
+            throw new MojoExecutionException(
+                    "Error when invoking Maven, consult the invoker log file: " + invokerLog.getAbsolutePath());
+        }
+    }
+
+    /**
+     * @param invokerLog the log file of a failed Maven invocation, not null
+     * @return whether Maven failed because its JVM did not start or ran out of memory; false if the log is unreadable
+     */
+    private static boolean isJvmInitError(File invokerLog) {
+        try {
+            String invokerLogContent = new String(Files.readAllBytes(invokerLog.toPath()), StandardCharsets.UTF_8);
+
+            // see DefaultMaven
+            return !invokerLogContent.contains("Scanning for projects...")
+                    || invokerLogContent.contains(OutOfMemoryError.class.getName());
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -1107,7 +1091,7 @@ public class JavadocUtil {
      * @since 2.6
      */
     private static String getMavenOpts(Log log) {
-        return CommandLineUtils.getSystemEnvVars().getProperty("MAVEN_OPTS");
+        return System.getenv("MAVEN_OPTS");
     }
 
     /**
@@ -1120,7 +1104,7 @@ public class JavadocUtil {
     private static File getJavaHome(Log log) {
         File javaHome = null;
 
-        String javaHomeValue = CommandLineUtils.getSystemEnvVars().getProperty("JAVA_HOME");
+        String javaHomeValue = System.getenv("JAVA_HOME");
 
         // if maven.home is set, we can assume JAVA_HOME must be used for testing
         if (System.getProperty("maven.home") == null || javaHomeValue == null) {
@@ -1152,7 +1136,7 @@ public class JavadocUtil {
      * @since 2.6
      */
     private static String getJavaOpts(Log log) {
-        return CommandLineUtils.getSystemEnvVars().getProperty("JAVA_OPTS");
+        return System.getenv("JAVA_OPTS");
     }
 
     /**
@@ -1236,18 +1220,151 @@ public class JavadocUtil {
     }
 
     /**
-     * Ignores line like 'Picked up JAVA_TOOL_OPTIONS: ...' as can happen on CI servers.
-     *
-     * @author Robert Scholte
-     * @since 3.0.1
+     * The exit code and the output of a finished process.
      */
-    protected static class JavadocOutputStreamConsumer extends CommandLineUtils.StringStreamConsumer {
-        @Override
-        public void consumeLine(String line) {
-            if (!line.startsWith("Picked up ")) {
-                super.consumeLine(line);
+    static final class ProcessResult {
+        private final int exitCode;
+
+        private final String out;
+
+        private final String err;
+
+        ProcessResult(int exitCode, String out, String err) {
+            this.exitCode = exitCode;
+            this.out = out;
+            this.err = err;
+        }
+
+        int getExitCode() {
+            return exitCode;
+        }
+
+        /**
+         * @return the standard output, each line followed by the line separator; never null
+         */
+        String getOut() {
+            return out;
+        }
+
+        /**
+         * @return the standard error, each line followed by the line separator; never null
+         */
+        String getErr() {
+            return err;
+        }
+    }
+
+    /**
+     * Runs a command and waits for it to finish. The process inherits this JVM's environment and is destroyed if
+     * this JVM exits first.
+     *
+     * @param command the executable followed by its arguments, each passed to the process as one argument
+     * @param workingDirectory the working directory of the process
+     * @return the exit code and the output
+     * @throws IOException if the process cannot be started or its output cannot be read
+     */
+    static ProcessResult execute(List<String> command, Path workingDirectory) throws IOException {
+        Process process =
+                new ProcessBuilder(command).directory(workingDirectory.toFile()).start();
+        Thread destroyOnExit = new Thread(process::destroy, "javadoc process shutdown hook");
+        Runtime.getRuntime().addShutdownHook(destroyOnExit);
+        try {
+            OutputReader out = new OutputReader(process.getInputStream(), "javadoc stdout reader");
+            OutputReader err = new OutputReader(process.getErrorStream(), "javadoc stderr reader");
+            out.start();
+            err.start();
+            int exitCode = process.waitFor();
+            return new ProcessResult(exitCode, out.getOutput(), err.getOutput());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while waiting for " + command.get(0));
+        } finally {
+            process.destroy();
+            try {
+                Runtime.getRuntime().removeShutdownHook(destroyOnExit);
+            } catch (IllegalStateException e) {
+                // this JVM is shutting down, and the hook destroys the process
             }
         }
+    }
+
+    /**
+     * Reads a process stream to its end on its own thread.
+     */
+    private static final class OutputReader extends Thread {
+        private final InputStream in;
+
+        private final StringBuilder output = new StringBuilder();
+
+        private IOException failure;
+
+        OutputReader(InputStream in, String name) {
+            super(name);
+            this.in = in;
+            setDaemon(true);
+        }
+
+        @Override
+        public void run() {
+            try {
+                readLines(in, output);
+            } catch (IOException e) {
+                failure = e;
+            }
+        }
+
+        /**
+         * @return every line read, each followed by the line separator
+         * @throws IOException if the stream could not be read
+         * @throws InterruptedException if interrupted while waiting for the end of the stream
+         */
+        String getOutput() throws IOException, InterruptedException {
+            join();
+            if (failure != null) {
+                throw failure;
+            }
+            return output.toString();
+        }
+    }
+
+    /**
+     * Appends each line, followed by the line separator, except lines like 'Picked up JAVA_TOOL_OPTIONS: ...' as can
+     * happen on CI servers.
+     */
+    private static void readLines(InputStream in, StringBuilder output) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, Charset.defaultCharset()))) {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                if (!line.startsWith("Picked up ")) {
+                    output.append(line).append(System.lineSeparator());
+                }
+            }
+        }
+    }
+
+    /** Characters that a shell or {@code cmd.exe} would interpret in an unquoted argument. */
+    private static final Pattern SHELL_SPECIAL = Pattern.compile("[\\s|&<>;*?]");
+
+    /**
+     * Formats a command for logs and the debug script: an argument that contains whitespace, a double quote or one of
+     * {@code | & < > ; * ?} is wrapped in double quotes, with its double quotes escaped, unless it already starts and
+     * ends with one.
+     *
+     * @param command the executable followed by its arguments
+     * @return the command as one line
+     */
+    static String toCommandLineString(List<String> command) {
+        return command.stream().map(JavadocUtil::quoteForCommandLine).collect(Collectors.joining(" "));
+    }
+
+    private static String quoteForCommandLine(String argument) {
+        if (argument.startsWith("\"") && argument.endsWith("\"")) {
+            return argument;
+        }
+        String escaped = argument.replace("\"", "\\\"");
+        if (!escaped.equals(argument) || SHELL_SPECIAL.matcher(argument).find()) {
+            return '"' + escaped + '"';
+        }
+        return argument;
     }
 
     static List<String> toList(String src) {
@@ -1450,57 +1567,73 @@ public class JavadocUtil {
     }
 
     private static BufferedReader getReader(URL url, Settings settings) throws IOException {
-        BufferedReader reader = null;
-
         if ("file".equals(url.getProtocol())) {
             // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
-            reader = new BufferedReader(new InputStreamReader(url.openStream()));
-        } else {
-            // http, https...
-            final CloseableHttpClient httpClient = createHttpClient(settings, url);
-
-            final HttpGet httpMethod = new HttpGet(url.toString());
-
-            ClassicHttpResponse response;
-            HttpClientContext httpContext = HttpClientContext.create();
-            try {
-                response = httpClient.execute(httpMethod, httpContext);
-            } catch (SocketTimeoutException e) {
-                // could be a sporadic failure, one more retry before we give up
-                response = httpClient.execute(httpMethod, httpContext);
-            }
-
-            int status = response.getCode();
-            if (status != HttpStatus.SC_OK) {
-                throw new FileNotFoundException(
-                        "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
-            } else {
-                int pos = url.getPath().lastIndexOf('/');
-                RedirectLocations redirectLocations = httpContext.getRedirectLocations();
-                List<URI> redirects = redirectLocations == null ? null : redirectLocations.getAll();
-                if (pos >= 0 && isNotEmpty(redirects)) {
-                    URI location = redirects.get(redirects.size() - 1);
-                    String suffix = url.getPath().substring(pos);
-                    // Redirections shall point to the same file, e.g. /package-list
-                    if (!location.getPath().endsWith(suffix)) {
-                        throw new FileNotFoundException(url.toExternalForm() + " redirects to "
-                                + location.toURL().toExternalForm() + ".");
-                    }
-                }
-            }
-
-            // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
-            reader = new BufferedReader(
-                    new InputStreamReader(response.getEntity().getContent())) {
-                @Override
-                public void close() throws IOException {
-                    super.close();
-                    httpClient.close();
-                }
-            };
+            return new BufferedReader(new InputStreamReader(url.openStream()));
         }
 
-        return reader;
+        // http, https...
+        CloseableHttpClient httpClient = createHttpClient(settings, url);
+        try {
+            return getReader(url, httpClient);
+        } catch (IOException | RuntimeException e) {
+            httpClient.close(CloseMode.GRACEFUL);
+            throw e;
+        }
+    }
+
+    /**
+     * @param url not null
+     * @param httpClient the client to use, closed together with the returned reader
+     * @return a reader for the content of the URL
+     * @throws IOException if the content cannot be read; the client is still open then
+     */
+    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient) throws IOException {
+        final HttpGet httpMethod = new HttpGet(url.toString());
+
+        ClassicHttpResponse response;
+        HttpClientContext httpContext = HttpClientContext.create();
+        try {
+            response = httpClient.execute(httpMethod, httpContext);
+        } catch (SocketTimeoutException e) {
+            // could be a sporadic failure, one more retry before we give up
+            response = httpClient.execute(httpMethod, httpContext);
+        }
+
+        int status = response.getCode();
+        if (status >= HttpStatus.SC_SERVER_ERROR || status == HttpStatus.SC_TOO_MANY_REQUESTS) {
+            // says nothing about the resource, the next request may succeed
+            throw new IOException(
+                    "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
+        } else if (status != HttpStatus.SC_OK) {
+            throw new FileNotFoundException(
+                    "Unexpected HTTP status code " + status + " getting resource " + url.toExternalForm() + ".");
+        } else {
+            int pos = url.getPath().lastIndexOf('/');
+            RedirectLocations redirectLocations = httpContext.getRedirectLocations();
+            List<URI> redirects = redirectLocations == null ? null : redirectLocations.getAll();
+            if (pos >= 0 && isNotEmpty(redirects)) {
+                URI location = redirects.get(redirects.size() - 1);
+                String suffix = url.getPath().substring(pos);
+                // Redirections shall point to the same file, e.g. /package-list
+                if (!location.getPath().endsWith(suffix)) {
+                    throw new FileNotFoundException(url.toExternalForm() + " redirects to "
+                            + location.toURL().toExternalForm() + ".");
+                }
+            }
+        }
+
+        // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
+        return new BufferedReader(new InputStreamReader(response.getEntity().getContent())) {
+            @Override
+            public void close() throws IOException {
+                try {
+                    super.close();
+                } finally {
+                    httpClient.close();
+                }
+            }
+        };
     }
 
     private static boolean isValidPackageName(String str) {
@@ -1547,15 +1680,13 @@ public class JavadocUtil {
     private static CloseableHttpClient createHttpClient(Settings settings, URL url) {
         HttpClientBuilder builder = HttpClients.custom();
 
-        Registry<ConnectionSocketFactory> csfRegistry = RegistryBuilder.<ConnectionSocketFactory>create()
-                .register("http", PlainConnectionSocketFactory.getSocketFactory())
-                .register("https", SSLConnectionSocketFactory.getSystemSocketFactory())
-                .build();
-
-        builder.setConnectionManager(new PoolingHttpClientConnectionManager(csfRegistry));
+        builder.setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                .setDefaultConnectionConfig(ConnectionConfig.custom()
+                        .setConnectTimeout(DEFAULT_TIMEOUT, TimeUnit.MILLISECONDS)
+                        .build())
+                .build());
         builder.setDefaultRequestConfig(RequestConfig.custom()
                 .setResponseTimeout(DEFAULT_TIMEOUT, TimeUnit.MILLISECONDS)
-                .setConnectTimeout(DEFAULT_TIMEOUT, TimeUnit.MILLISECONDS)
                 .setCircularRedirectsAllowed(true)
                 .setCookieSpec(StandardCookieSpec.IGNORE)
                 .build());
