@@ -49,7 +49,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -350,6 +356,14 @@ class JavadocUtilTest {
                 .toURI()
                 .toURL();
         assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
+        assertTrue(JavadocUtil.isValidPackageList(url, settings, true, 0));
+
+        try {
+            JavadocUtil.isValidPackageList(url, settings, true, -1);
+            fail();
+        } catch (IllegalArgumentException e) {
+            assertNotNull(e.getMessage());
+        }
 
         url = new URL("http://maven.apache.org/plugins-archives/maven-javadoc-plugin-3.5.0/apidocs/package-list");
         assertTrue(JavadocUtil.isValidPackageList(url, settings, true));
@@ -448,6 +462,60 @@ class JavadocUtilTest {
 
     private static URL urlOf(HttpServer server) throws IOException {
         return new URL("http", "localhost", server.getAddress().getPort(), "");
+    }
+
+    @Test
+    void testIsValidPackageListRetriesAfterSocketTimeout() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        CountDownLatch firstTwoRequestsStarted = new CountDownLatch(2);
+        CountDownLatch releaseFirstTwoRequests = new CountDownLatch(1);
+        ExecutorService validationExecutor = Executors.newSingleThreadExecutor();
+        ExecutorService serverExecutor = Executors.newFixedThreadPool(3);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/package-list", exchange -> {
+            if (requests.incrementAndGet() <= 2) {
+                firstTwoRequestsStarted.countDown();
+                try {
+                    releaseFirstTwoRequests.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
+                }
+                return;
+            }
+
+            byte[] content = "org.example\n".getBytes(StandardCharsets.US_ASCII);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, content.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(content);
+            }
+        });
+        server.start();
+        URL url = new URL(urlOf(server), "/package-list");
+        try {
+            Future<Boolean> validation =
+                    validationExecutor.submit(() -> JavadocUtil.isValidPackageList(url, null, true, 2));
+
+            assertTrue(
+                    firstTwoRequestsStarted.await(5, TimeUnit.SECONDS), "timed-out requests did not reach the server");
+            boolean valid;
+            try {
+                valid = validation.get(10, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                throw new AssertionError(
+                        "package-list validation did not recover after two socket timeouts: " + e.getCause());
+            }
+            assertTrue(valid);
+            assertEquals(3, requests.get(), "two retries should follow the first socket timeout");
+        } finally {
+            releaseFirstTwoRequests.countDown();
+            server.stop(0);
+            serverExecutor.shutdownNow();
+            validationExecutor.shutdownNow();
+        }
     }
 
     @Test

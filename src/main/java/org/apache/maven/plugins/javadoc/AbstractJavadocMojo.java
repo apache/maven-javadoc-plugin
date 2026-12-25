@@ -445,6 +445,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     protected boolean failOnWarnings;
 
     /**
+     * Number of times to retry fetching a remote Javadoc package list after a socket timeout.
+     *
+     * @since 3.13.0
+     */
+    @Parameter(property = "maven.javadoc.linkRetryCount", defaultValue = "1")
+    protected int linkRetryCount;
+
+    /**
      * Specifies to use the
      * <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html#standard-doclet-options">
      * options provided by the Standard Doclet</a> for a custom doclet.
@@ -5536,7 +5544,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             }
 
             try {
-                if (JavadocUtil.isValidElementList(elementListUri.toURL(), settings, validateLinks)) {
+                if (JavadocUtil.isValidElementList(elementListUri.toURL(), settings, validateLinks, linkRetryCount)) {
                     checkedLinks.put(link, true);
                     return true;
                 }
@@ -5547,7 +5555,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                 answered = false;
             }
 
-            if (JavadocUtil.isValidPackageList(packageListUri.toURL(), settings, validateLinks)) {
+            if (JavadocUtil.isValidPackageList(packageListUri.toURL(), settings, validateLinks, linkRetryCount)) {
                 checkedLinks.put(link, true);
                 return true;
             }

@@ -1528,11 +1528,26 @@ public class JavadocUtil {
      */
     protected static boolean isValidPackageList(URL url, Settings settings, boolean validateContent)
             throws IOException {
+        return isValidPackageList(url, settings, validateContent, 1);
+    }
+
+    /**
+     * Validates a package list, retrying remote reads after socket timeouts.
+     *
+     * @param url The URL to validate.
+     * @param settings The user settings used to configure the connection to the URL or {@code null}.
+     * @param validateContent whether to validate the package-list contents.
+     * @param retryCount number of retries after a socket timeout.
+     * @return {@code true} if the URL contains a valid package list.
+     * @throws IOException if reading the resource fails.
+     */
+    protected static boolean isValidPackageList(URL url, Settings settings, boolean validateContent, int retryCount)
+            throws IOException {
         if (url == null) {
             throw new IllegalArgumentException("The url is null");
         }
 
-        try (BufferedReader reader = getReader(url, settings)) {
+        try (BufferedReader reader = getReader(url, settings, retryCount)) {
             if (validateContent) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     if (!isValidPackageName(line)) {
@@ -1546,11 +1561,16 @@ public class JavadocUtil {
 
     protected static boolean isValidElementList(URL url, Settings settings, boolean validateContent)
             throws IOException {
+        return isValidElementList(url, settings, validateContent, 1);
+    }
+
+    protected static boolean isValidElementList(URL url, Settings settings, boolean validateContent, int retryCount)
+            throws IOException {
         if (url == null) {
             throw new IllegalArgumentException("The url is null");
         }
 
-        try (BufferedReader reader = getReader(url, settings)) {
+        try (BufferedReader reader = getReader(url, settings, retryCount)) {
             if (validateContent) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     if (line.startsWith("module:")) {
@@ -1566,7 +1586,11 @@ public class JavadocUtil {
         }
     }
 
-    private static BufferedReader getReader(URL url, Settings settings) throws IOException {
+    private static BufferedReader getReader(URL url, Settings settings, int retryCount) throws IOException {
+        if (retryCount < 0) {
+            throw new IllegalArgumentException("The retry count cannot be negative");
+        }
+
         if ("file".equals(url.getProtocol())) {
             // Intentionally using the platform default encoding here since this is what Javadoc uses internally.
             return new BufferedReader(new InputStreamReader(url.openStream()));
@@ -1575,7 +1599,7 @@ public class JavadocUtil {
         // http, https...
         CloseableHttpClient httpClient = createHttpClient(settings, url);
         try {
-            return getReader(url, httpClient);
+            return getReader(url, httpClient, retryCount);
         } catch (IOException | RuntimeException e) {
             httpClient.close(CloseMode.GRACEFUL);
             throw e;
@@ -1585,19 +1609,25 @@ public class JavadocUtil {
     /**
      * @param url not null
      * @param httpClient the client to use, closed together with the returned reader
+     * @param retryCount number of retries after a socket timeout
      * @return a reader for the content of the URL
      * @throws IOException if the content cannot be read; the client is still open then
      */
-    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient) throws IOException {
-        final HttpGet httpMethod = new HttpGet(url.toString());
-
+    private static BufferedReader getReader(URL url, CloseableHttpClient httpClient, int retryCount)
+            throws IOException {
         ClassicHttpResponse response;
         HttpClientContext httpContext = HttpClientContext.create();
-        try {
-            response = httpClient.execute(httpMethod, httpContext);
-        } catch (SocketTimeoutException e) {
-            // could be a sporadic failure, one more retry before we give up
-            response = httpClient.execute(httpMethod, httpContext);
+        int retries = 0;
+        while (true) {
+            HttpGet httpMethod = new HttpGet(url.toString());
+            try {
+                response = httpClient.execute(httpMethod, httpContext);
+                break;
+            } catch (SocketTimeoutException e) {
+                if (retries++ >= retryCount) {
+                    throw e;
+                }
+            }
         }
 
         int status = response.getCode();
