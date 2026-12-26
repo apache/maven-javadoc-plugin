@@ -19,8 +19,10 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collections;
 
 import org.apache.maven.api.plugin.testing.Basedir;
@@ -29,9 +31,12 @@ import org.apache.maven.api.plugin.testing.MojoTest;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DefaultArtifact;
 import org.apache.maven.artifact.handler.DefaultArtifactHandler;
+import org.apache.maven.plugins.javadoc.options.OfflineLink;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.apache.maven.api.plugin.testing.MojoExtension.getBasedir;
+import static org.apache.maven.api.plugin.testing.MojoExtension.setVariableValueToObject;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -39,6 +44,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @MojoTest
 public class TestJavadocReportTest {
+    @TempDir
+    private Path reports;
+
     /**
      * Test the test-javadoc configuration for the plugin
      *
@@ -65,5 +73,88 @@ public class TestJavadocReportTest {
 
         Path options = Paths.get(getBasedir()).resolve("target/site/testapidocs/options");
         assertThat(options).content().contains("test-dependency-1.2.3.jar");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void offlineLinkToMainJavadocReplacesAutomaticLink(TestJavadocReport mojo) throws Exception {
+        Path apidocs = createJavadoc("apidocs", "main");
+
+        executeWithOfflineLink(mojo, apidocs.toString());
+
+        assertThat(mojo.links).isEmpty();
+        assertThat(options()).content().contains("-linkoffline", "'https://example.org/main'");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void relativeOfflineLinkToMainJavadocReplacesAutomaticLink(TestJavadocReport mojo) throws Exception {
+        createJavadoc("apidocs", "main");
+
+        executeWithOfflineLink(mojo, "../apidocs");
+
+        assertThat(mojo.links).isEmpty();
+        assertThat(options()).content().contains("-linkoffline", "'https://example.org/main'");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void offlineLinkToOtherJavadocKeepsAutomaticLink(TestJavadocReport mojo) throws Exception {
+        createJavadoc("apidocs", "main");
+        Path other = createJavadoc("other", "main");
+
+        executeWithOfflineLink(mojo, other.toString());
+
+        assertThat(mojo.links).containsExactly("../apidocs");
+        assertThat(options()).content().contains("-linkoffline", "'https://example.org/main'");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void invalidOfflineLinkKeepsAutomaticLink(TestJavadocReport mojo) throws Exception {
+        Path apidocs = createJavadoc("apidocs", "not a package");
+        setVariableValueToObject(mojo, "validateLinks", true);
+
+        executeWithOfflineLink(mojo, apidocs.toString());
+
+        assertThat(mojo.links).containsExactly("../apidocs");
+        assertThat(options()).content().doesNotContain("https://example.org/main");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void configuredLinkToMainJavadocIsKept(TestJavadocReport mojo) throws Exception {
+        Path apidocs = createJavadoc("apidocs", "main");
+        mojo.links = new ArrayList<>(Collections.singletonList("../apidocs"));
+
+        executeWithOfflineLink(mojo, apidocs.toString());
+
+        assertThat(mojo.links).containsExactly("../apidocs");
+    }
+
+    private Path createJavadoc(String directory, String elementList) throws Exception {
+        Path javadoc = Files.createDirectory(reports.resolve(directory));
+        Files.write(javadoc.resolve("element-list"), Collections.singletonList(elementList));
+        Files.write(javadoc.resolve("package-list"), Collections.singletonList(elementList));
+        return javadoc;
+    }
+
+    private void executeWithOfflineLink(TestJavadocReport mojo, String location) throws Exception {
+        OfflineLink offlineLink = new OfflineLink();
+        offlineLink.setUrl("https://example.org/main");
+        offlineLink.setLocation(location);
+        setVariableValueToObject(mojo, "offlineLinks", new OfflineLink[] {offlineLink});
+        mojo.setReportOutputDirectory(reports.toFile());
+
+        mojo.execute();
+    }
+
+    private Path options() {
+        return reports.resolve("testapidocs/options");
     }
 }

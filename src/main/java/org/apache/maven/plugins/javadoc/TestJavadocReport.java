@@ -219,7 +219,8 @@ public class TestJavadocReport extends JavadocReport {
         }
 
         File apidocs = new File(getReportOutputDirectory(), "apidocs");
-        if (apidocs.isDirectory() && !links.contains("../apidocs")) {
+        // Javadoc prefers -link over -linkoffline, so the automatic link would hide such an offline link
+        if (apidocs.isDirectory() && !links.contains("../apidocs") && !hasOfflineLinkTo("../apidocs")) {
             links.add("../apidocs");
         }
     }

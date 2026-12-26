@@ -3518,6 +3518,46 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         }
     }
 
+    /**
+     * @param link a path relative to the output directory, not null
+     * @return <code>true</code> if a valid offline link with the same directory as its location is configured
+     */
+    boolean hasOfflineLinkTo(String link) {
+        if (offlineLinks == null) {
+            return false;
+        }
+
+        File javadocOutputDirectory = new File(getPluginReportOutputDirectory());
+        // a path like ../apidocs can only be resolved if the output directory exists
+        javadocOutputDirectory.mkdirs();
+        File directory = new File(javadocOutputDirectory, link);
+
+        for (OfflineLink offlineLink : offlineLinks) {
+            String url = offlineLink.getUrl();
+            String location = offlineLink.getLocation();
+            if (url == null || url.isEmpty() || location == null || location.isEmpty()) {
+                continue;
+            }
+
+            File dir = new File(location);
+            if (!dir.isAbsolute()) {
+                dir = new File(javadocOutputDirectory, location);
+            }
+
+            try {
+                if (dir.isDirectory()
+                        && directory.isDirectory()
+                        && Files.isSameFile(dir.toPath(), directory.toPath())
+                        && isValidJavadocLink(location, false)) {
+                    return true;
+                }
+            } catch (IOException e) {
+                getLog().debug("Could not compare " + dir + " with " + directory, e);
+            }
+        }
+        return false;
+    }
+
     private Set<OfflineLink> getOfflineLinks() throws MavenReportException {
         Set<OfflineLink> offlineLinksList = collectOfflineLinks();
 
