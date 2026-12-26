@@ -28,7 +28,7 @@ under the License.
   </parent>
 
   <artifactId>maven-javadoc-plugin</artifactId>
-  <version>3.12.1-SNAPSHOT</version>
+  <version>3.13.0-SNAPSHOT</version>
   <packaging>maven-plugin</packaging>
 
   <name>Apache Maven Javadoc Plugin</name>
@@ -113,12 +113,15 @@ under the License.
   </distributionManagement>
 
   <properties>
+    <!-- 1.1.2 reads JDK 28 class files (ASM 9.11.1); drop with maven-parent 51 -->
+    <version.sisu-maven-plugin>1.1.2</version.sisu-maven-plugin>
+    <invokerGroovyVersion>6.0.2</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
-    <doxiaSitetoolsVersion>2.1.0</doxiaSitetoolsVersion>
+    <doxiaSitetoolsVersion>2.2.0</doxiaSitetoolsVersion>
     <resolverVersion>1.9.27</resolverVersion>
     <!-- https://cwiki.apache.org/confluence/x/VIHOCg#MavenEcosystemCleanup-ResolverandMaven -->
-    <plexus-java.version>1.6.0</plexus-java.version>
-    <jetty.version>9.4.58.v20250814</jetty.version>
+    <plexus-java.version>1.9.0</plexus-java.version>
+    <commonsLang3Version>3.22.0</commonsLang3Version>
     <!-- for ITs -->
     <compilerPluginVersion>${version.maven-compiler-plugin}</compilerPluginVersion>
     <sourcePluginVersion>${version.maven-source-plugin}</sourcePluginVersion>
@@ -181,12 +184,6 @@ under the License.
     </dependency>
     <dependency>
       <groupId>org.apache.maven.resolver</groupId>
-      <artifactId>maven-resolver-impl</artifactId>
-      <version>${resolverVersion}</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.maven.resolver</groupId>
       <artifactId>maven-resolver-util</artifactId>
       <version>${resolverVersion}</version>
     </dependency>
@@ -194,6 +191,7 @@ under the License.
       <groupId>javax.inject</groupId>
       <artifactId>javax.inject</artifactId>
       <version>1</version>
+      <scope>provided</scope>
     </dependency>
     <!-- shared -->
     <dependency>
@@ -211,17 +209,12 @@ under the License.
     <dependency>
       <groupId>org.apache.maven</groupId>
       <artifactId>maven-archiver</artifactId>
-      <version>3.6.6</version>
+      <version>3.7.0</version>
     </dependency>
     <dependency>
       <groupId>org.apache.maven.executor</groupId>
       <artifactId>maven-executor</artifactId>
       <version>1.0.0</version>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.maven.shared</groupId>
-      <artifactId>maven-shared-utils</artifactId>
-      <version>3.5.0</version>
     </dependency>
     <dependency>
       <groupId>org.apache.maven.shared</groupId>
@@ -233,7 +226,7 @@ under the License.
     <dependency>
       <groupId>org.eclipse.sisu</groupId>
       <artifactId>org.eclipse.sisu.plexus</artifactId>
-      <version>1.1.1</version>
+      <version>1.1.2</version>
       <scope>test</scope>
     </dependency>
 
@@ -263,23 +256,24 @@ under the License.
     <dependency>
       <groupId>org.apache.commons</groupId>
       <artifactId>commons-lang3</artifactId>
-      <version>3.21.0</version>
+      <version>${commonsLang3Version}</version>
     </dependency>
     <dependency>
-      <groupId>org.apache.httpcomponents</groupId>
-      <artifactId>httpclient</artifactId>
-      <version>4.5.14</version>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+      <version>5.7</version>
     </dependency>
     <dependency>
-      <groupId>org.apache.httpcomponents</groupId>
-      <artifactId>httpcore</artifactId>
-      <version>4.4.16</version>
+      <groupId>org.apache.httpcomponents.core5</groupId>
+      <artifactId>httpcore5</artifactId>
+      <version>5.5.1</version>
     </dependency>
 
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-api</artifactId>
       <version>${slf4jVersion}</version>
+      <scope>provided</scope>
     </dependency>
 
     <!-- Plexus -->
@@ -290,21 +284,17 @@ under the License.
     </dependency>
     <dependency>
       <groupId>org.codehaus.plexus</groupId>
-      <artifactId>plexus-utils</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.codehaus.plexus</groupId>
       <artifactId>plexus-xml</artifactId>
     </dependency>
     <dependency>
       <groupId>org.codehaus.plexus</groupId>
       <artifactId>plexus-io</artifactId>
-      <version>3.8.1</version>
+      <version>3.8.3</version>
     </dependency>
     <dependency>
       <groupId>org.codehaus.plexus</groupId>
       <artifactId>plexus-archiver</artifactId>
-      <version>4.15.0</version>
+      <version>4.16.1</version>
     </dependency>
     <!-- MNG-6607: needs to be overriden for commons-compress otherwise it will appear earlier in the tree -->
     <dependency>
@@ -319,39 +309,9 @@ under the License.
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>javax.servlet</groupId>
-      <artifactId>javax.servlet-api</artifactId>
-      <version>4.0.1</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
       <groupId>org.apache.maven.plugin-testing</groupId>
       <artifactId>maven-plugin-testing-harness</artifactId>
       <version>3.5.1</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-server</artifactId>
-      <version>${jetty.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-proxy</artifactId>
-      <version>${jetty.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-servlet</artifactId>
-      <version>${jetty.version}</version>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-util</artifactId>
-      <version>${jetty.version}</version>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -507,7 +467,7 @@ under the License.
           <plugin>
             <groupId>org.codehaus.mojo</groupId>
             <artifactId>mrm-maven-plugin</artifactId>
-            <version>1.7.1</version>
+            <version>1.8.0</version>
             <executions>
               <execution>
                 <id>repository</id>
@@ -553,11 +513,8 @@ under the License.
           <plugin>
             <groupId>org.codehaus.mojo</groupId>
             <artifactId>l10n-maven-plugin</artifactId>
-            <version>1.2.1</version>
+            <version>1.3.1</version>
             <configuration>
-              <excludes>
-                <exclude>**/log4j.properties</exclude>
-              </excludes>
               <locales>
                 <locale>de</locale>
                 <locale>fr</locale>
@@ -599,6 +556,51 @@ under the License.
           </plugins>
         </pluginManagement>
       </build>
+    </profile>
+    <!-- Groovy 4.0.x cannot read JDK 28 class files (GROOVY-12438); Groovy 6 needs Java 17; drop with maven-parent 51 -->
+    <profile>
+      <id>invoker-groovy</id>
+      <activation>
+        <jdk>[17,)</jdk>
+      </activation>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-invoker-plugin</artifactId>
+              <dependencies>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy</artifactId>
+                  <version>${invokerGroovyVersion}</version>
+                </dependency>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy-json</artifactId>
+                  <version>${invokerGroovyVersion}</version>
+                </dependency>
+                <dependency>
+                  <groupId>org.apache.groovy</groupId>
+                  <artifactId>groovy-xml</artifactId>
+                  <version>${invokerGroovyVersion}</version>
+                </dependency>
+              </dependencies>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+      </build>
+    </profile>
+    <!-- JDK 28 disables ReflectionFactory.newConstructorForSerialization (JDK-8393262), which Objenesis
+         behind Mockito needs; drop once a released Objenesis has easymock/objenesis#555 -->
+    <profile>
+      <id>jdk28-objenesis</id>
+      <activation>
+        <jdk>[28,)</jdk>
+      </activation>
+      <properties>
+        <argLine>-Djdk.reflect.allowNonSerializableConstruction=true</argLine>
+      </properties>
     </profile>
   </profiles>
 </project>

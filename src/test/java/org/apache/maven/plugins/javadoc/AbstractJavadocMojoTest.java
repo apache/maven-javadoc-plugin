@@ -19,10 +19,20 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import com.sun.net.httpserver.HttpServer;
+import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.logging.Log;
 import org.apache.maven.plugins.javadoc.options.OfflineLink;
+import org.apache.maven.project.MavenProject;
+import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -86,6 +96,71 @@ class AbstractJavadocMojoTest {
     }
 
     @Test
+    void linksAreCheckedOncePerBuild() throws Exception {
+        try (LinkServer server = new LinkServer()) {
+            Log log = useSessionAndLog();
+
+            server.status = 200;
+            assertThat(mojo.isValidJavadocLink(server.url("/valid"), true)).isTrue();
+            assertThat(mojo.isValidJavadocLink(server.url("/valid"), true)).isTrue();
+            assertThat(server.requests).containsExactly("/valid/element-list");
+
+            server.requests.clear();
+            server.status = 404;
+            assertThat(mojo.isValidJavadocLink(server.url("/missing"), true)).isFalse();
+            assertThat(mojo.isValidJavadocLink(server.url("/missing"), true)).isFalse();
+            assertThat(server.requests).containsExactly("/missing/element-list", "/missing/package-list");
+            verify(log, times(2)).warn("Error fetching link: " + server.url("/missing") + ". Ignored it.");
+        }
+    }
+
+    @Test
+    void linksAreCheckedAgainAfterServerError() throws Exception {
+        try (LinkServer server = new LinkServer()) {
+            useSessionAndLog();
+
+            server.status = 503;
+            assertThat(mojo.isValidJavadocLink(server.url("/api"), true)).isFalse();
+            server.status = 200;
+            assertThat(mojo.isValidJavadocLink(server.url("/api"), true)).isTrue();
+        }
+    }
+
+    private Log useSessionAndLog() throws Exception {
+        DefaultRepositorySystemSession repoSession = new DefaultRepositorySystemSession();
+        setVariableValueToObject(mojo, "repoSession", repoSession);
+        Log log = mock(Log.class);
+        when(log.isErrorEnabled()).thenReturn(true);
+        mojo.setLog(log);
+        return log;
+    }
+
+    private static class LinkServer implements AutoCloseable {
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private final HttpServer server;
+        private volatile int status;
+
+        LinkServer() throws IOException {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server.createContext("/", exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                exchange.sendResponseHeaders(status, -1);
+                exchange.close();
+            });
+            server.start();
+        }
+
+        String url(String path) {
+            return "http://localhost:" + server.getAddress().getPort() + path;
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void toRelativeStripsTheBaseDirectory() {
         File basedir = new File("/home/project").getAbsoluteFile();
 
@@ -142,5 +217,37 @@ class AbstractJavadocMojoTest {
 
         assertThat(link).isNotNull();
         assertThat(link.getUrl()).isEqualTo("https://docs.oracle.com/en/java/javase/11/docs/api/");
+    }
+
+    /**
+     * MJAVADOC-649: a command-line {@code -Dmaven.javadoc.skip=...} must override a reactor project's own
+     * {@code maven.javadoc.skip} property the same way it overrides the current project's own mojo execution,
+     * so {@code javadoc:aggregate} doesn't treat every module as skipped when the profile sets the property
+     * but the command line turns it back off.
+     */
+    @Test
+    void mjavadoc649CommandLineSkipOverrideWinsOverReactorProjectProperty() throws Exception {
+        MavenProject reactorProject = new MavenProject();
+        reactorProject.getProperties().setProperty("maven.javadoc.skip", "true");
+
+        MavenSession session = mock(MavenSession.class);
+        Properties userProperties = new Properties();
+        userProperties.setProperty("maven.javadoc.skip", "false");
+        when(session.getUserProperties()).thenReturn(userProperties);
+        setVariableValueToObject(mojo, "session", session);
+
+        assertThat(mojo.isSkippedJavadoc(reactorProject)).isFalse();
+    }
+
+    @Test
+    void mjavadoc649ReactorProjectPropertyStillAppliesWithoutCommandLineOverride() throws Exception {
+        MavenProject reactorProject = new MavenProject();
+        reactorProject.getProperties().setProperty("maven.javadoc.skip", "true");
+
+        MavenSession session = mock(MavenSession.class);
+        when(session.getUserProperties()).thenReturn(new Properties());
+        setVariableValueToObject(mojo, "session", session);
+
+        assertThat(mojo.isSkippedJavadoc(reactorProject)).isTrue();
     }
 }

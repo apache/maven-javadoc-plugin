@@ -22,8 +22,12 @@ import javax.inject.Inject;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Locale;
 
 import org.apache.maven.api.plugin.testing.Basedir;
@@ -63,10 +67,11 @@ public class AggregatorJavadocReportTest {
      * @return a String object that contains the contents of the file
      * @throws IOException if any
      */
-    private static String readFile(File file) throws IOException {
-        StringBuilder str = new StringBuilder((int) file.length());
+    private static String readFile(Path file) throws IOException {
+        StringBuilder str = new StringBuilder();
 
-        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+        try (BufferedReader in =
+                new BufferedReader(new InputStreamReader(Files.newInputStream(file), Charset.defaultCharset()))) {
 
             for (String strTmp; (strTmp = in.readLine()) != null; ) {
                 str.append(LINE_SEPARATOR);
@@ -88,19 +93,19 @@ public class AggregatorJavadocReportTest {
     void testAggregate(JavadocReport mojo) throws Exception {
         mojo.execute();
 
-        File apidocs = new File(getBasedir(), "aggregate-test/target/site/apidocs/");
+        Path apidocs = Paths.get(getBasedir()).resolve("aggregate-test/target/site/apidocs");
 
         // check if project1 api files exist
-        assertTrue(new File(apidocs, "aggregate/test/project1/Project1App.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project1/Project1AppSample.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project1/Project1Sample.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project1/Project1Test.html").exists());
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project1/Project1App.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project1/Project1AppSample.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project1/Project1Sample.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project1/Project1Test.html")));
 
         // check if project2 api files exist
-        assertTrue(new File(apidocs, "aggregate/test/project2/Project2App.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project2/Project2AppSample.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project2/Project2Sample.html").exists());
-        assertTrue(new File(apidocs, "aggregate/test/project2/Project2Test.html").exists());
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project2/Project2App.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project2/Project2AppSample.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project2/Project2Sample.html")));
+        assertTrue(Files.exists(apidocs.resolve("aggregate/test/project2/Project2Test.html")));
     }
 
     /**
@@ -114,12 +119,12 @@ public class AggregatorJavadocReportTest {
     void testAggregateJavadocResources(JavadocReport mojo) throws Exception {
         mojo.execute();
 
-        File apidocs = new File(getBasedir(), "aggregate-resources-test/target/site/apidocs");
+        Path apidocs = Paths.get(getBasedir()).resolve("aggregate-resources-test/target/site/apidocs");
 
         // Test overview
-        File overviewSummary = getOverviewSummary(apidocs);
+        Path overviewSummary = getOverviewSummary(apidocs);
 
-        assertTrue(overviewSummary.exists());
+        assertTrue(Files.exists(overviewSummary));
         String overview = readFile(overviewSummary).toLowerCase(Locale.ENGLISH);
         assertTrue(overview.contains("<a href=\"resources/test/package-summary.html\">resources.test</a>"));
         assertTrue(overview.contains(">blabla</"));
@@ -128,11 +133,11 @@ public class AggregatorJavadocReportTest {
         assertTrue(overview.contains("<a href=\"resources2/test2/package-summary.html\">resources2.test2</a>"));
 
         // Test doc-files
-        File app = new File(apidocs, "resources/test/App.html");
-        assertTrue(app.exists());
+        Path app = apidocs.resolve("resources/test/App.html");
+        assertTrue(Files.exists(app));
         overview = readFile(app);
         assertTrue(overview.contains("<img src=\"doc-files/maven-feather.png\" alt=\"Maven\">"));
-        assertTrue(new File(apidocs, "resources/test/doc-files/maven-feather.png").exists());
+        assertTrue(Files.exists(apidocs.resolve("resources/test/doc-files/maven-feather.png")));
     }
 
     @InjectMojo(goal = "aggregate", pom = "aggregate-modules-not-in-subdirectories-test/all/pom.xml")
@@ -141,15 +146,16 @@ public class AggregatorJavadocReportTest {
     void testAggregateWithModulsNotInSubDirectories(JavadocReport mojo) throws Exception {
         mojo.execute();
 
-        File apidocs = new File(getBasedir(), "aggregate-modules-not-in-subdirectories-test/target/site/apidocs");
-        assertTrue(apidocs.isDirectory());
-        assertTrue(getOverviewSummary(apidocs).isFile());
+        Path apidocs =
+                Paths.get(getBasedir()).resolve("aggregate-modules-not-in-subdirectories-test/target/site/apidocs");
+        assertTrue(Files.isDirectory(apidocs));
+        assertTrue(Files.isRegularFile(getOverviewSummary(apidocs)));
     }
 
-    private static File getOverviewSummary(File apidocs) {
+    private static Path getOverviewSummary(Path apidocs) {
         if (JavaVersion.JAVA_SPECIFICATION_VERSION.isBefore("11")) {
-            return new File(apidocs, "overview-summary.html");
+            return apidocs.resolve("overview-summary.html");
         }
-        return new File(apidocs, "index.html");
+        return apidocs.resolve("index.html");
     }
 }

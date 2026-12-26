@@ -30,9 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
@@ -47,6 +45,9 @@ import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.javadoc.options.JavadocOptions;
+import org.apache.maven.plugins.javadoc.options.Taglet;
+import org.apache.maven.plugins.javadoc.resolver.JavadocBundle;
 import org.apache.maven.settings.Proxy;
 import org.apache.maven.settings.Settings;
 import org.codehaus.plexus.languages.java.version.JavaVersion;
@@ -394,8 +395,7 @@ class JavadocReportTest {
         assertTrue(str.toUpperCase(Locale.ENGLISH).contains("MAVEN JAVADOC PLUGIN TEST"));
 
         // footer
-        if (JavaVersion.JAVA_VERSION.isBefore("16-ea")
-                && !System.getProperty("java.vm.name").contains("OpenJ9")) {
+        if (JavaVersion.JAVA_VERSION.isBefore("16-ea")) {
             assertTrue(str.toUpperCase(Locale.ENGLISH).contains("MAVEN JAVADOC PLUGIN TEST FOOTER"));
         }
 
@@ -706,8 +706,17 @@ class JavadocReportTest {
     @Basedir("/unit/resources-with-excludes-test")
     @Test
     void testJavadocResourcesWithExcludes(JavadocReport mojo) throws Exception {
+        deleteDirectory(new File(getBasedir(), "target"));
         mojo.execute();
+        assertJavadocResourcesWithExcludes();
 
+        // the second run finds the javadoc up to date and must leave the generated pages in place
+        mojo.execute();
+        assertJavadocResourcesWithExcludes();
+        verify(log).debug("Skipping javadoc generation, everything is up to date.");
+    }
+
+    private void assertJavadocResourcesWithExcludes() throws IOException {
         Path apidocs = new File(getBasedir(), "/target/site/apidocs").toPath();
 
         Path app = apidocs.resolve("resources/test/App.html");
@@ -830,24 +839,18 @@ class JavadocReportTest {
         assertThat(overview).exists();
         String content = readFile(overview);
         assertThat(content)
-                .contains("Top - Copyright &#169; All rights reserved.")
-                .contains("Header - Copyright &#169; All rights reserved.");
-        // IBM dist of adopt-openj9 does not support the footer param
-        if (!System.getProperty("java.vm.name").contains("OpenJ9")) {
-            assertThat(content).contains("Footer - Copyright &#169; All rights reserved.");
-        }
+                .contains("Top - Maven Javadoc Plugin test &#169;")
+                .contains("Header - Maven Javadoc Plugin test &#169;");
+        assertThat(content).contains("Footer - Maven Javadoc Plugin test &#169;");
 
         Path packageSummary = apidocs.resolve("jdk6/test/package-summary.html");
         assertThat(packageSummary).exists();
         content = readFile(packageSummary);
         assertThat(content)
-                .contains("Top - Copyright &#169; All rights reserved.")
-                .contains("Header - Copyright &#169; All rights reserved.");
+                .contains("Top - Maven Javadoc Plugin test &#169;")
+                .contains("Header - Maven Javadoc Plugin test &#169;");
 
-        // IBM dist of adopt-openj9 does not support the footer param
-        if (!System.getProperty("java.vm.name").contains("OpenJ9")) {
-            assertThat(content).contains("Footer - Copyright &#169; All rights reserved.");
-        }
+        assertThat(content).contains("Footer - Maven Javadoc Plugin test &#169;");
     }
 
     /**
@@ -860,7 +863,7 @@ class JavadocReportTest {
     @Test
     void testProxyWithDummy(JavadocReport mojo) throws Exception {
 
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         Settings settings = new Settings();
         Proxy proxy = new Proxy();
@@ -906,16 +909,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testRealProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // real proxy
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet();
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer()) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -950,10 +947,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 
@@ -966,18 +959,10 @@ class JavadocReportTest {
     @Basedir("/unit/proxy-test")
     @Test
     void testAuthProxy(JavadocReport mojo) throws Exception {
-        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        mojo.getProject().setArtifacts(Collections.emptySet());
 
         // auth proxy
-        Map<String, String> authentications = new HashMap<>();
-        authentications.put("foo", "bar");
-        ProxyServer proxyServer = null;
-        ProxyServer.AuthAsyncProxyServlet proxyServlet;
-        try {
-            proxyServlet = new ProxyServer.AuthAsyncProxyServlet(authentications);
-            proxyServer = new ProxyServer(proxyServlet);
-            proxyServer.start();
-
+        try (ProxyServer proxyServer = new ProxyServer("foo:bar", 0)) {
             Settings settings = new Settings();
             Proxy proxy = new Proxy();
             proxy.setActive(true);
@@ -1014,10 +999,6 @@ class JavadocReportTest {
             //            assertTrue( optionsContent.contains( "-link
             //         'http://commons.apache.org/logging/apidocs'"
             //             ) );
-        } finally {
-            if (proxyServer != null) {
-                proxyServer.stop();
-            }
         }
     }
 
@@ -1082,7 +1063,6 @@ class JavadocReportTest {
     @Test
     void testValidateOptionsWrongLocale(JavadocReport mojo) throws Exception {
         mojo.execute();
-        assertTrue(true, "No wrong locale catch");
     }
 
     /**
@@ -1125,6 +1105,31 @@ class JavadocReportTest {
                 .contains("org.codehaus.plexus.javadoc.PlexusConfigurationTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusRequirementTaglet")
                 .contains("org.codehaus.plexus.javadoc.PlexusComponentTaglet");
+    }
+
+    @InjectMojo(goal = "javadoc", pom = "default-configuration-plugin-config.xml")
+    @Basedir("/unit/default-configuration")
+    @Test
+    void testTagletsFromDependencyBundle(JavadocReport mojo) throws Exception {
+        Taglet taglet = new Taglet();
+        taglet.setTagletClass("org.example.BundleTaglet");
+        JavadocOptions options = new JavadocOptions();
+        options.addTaglet(taglet);
+
+        mojo.getProject().setDependencyArtifacts(Collections.emptySet());
+        setVariableValueToObject(mojo, "includeDependencySources", true);
+        setVariableValueToObject(
+                mojo, "sourceDependencyCacheDir", new File(getBasedir(), "target/distro-javadoc-sources"));
+        setVariableValueToObject(
+                mojo, "dependencyJavadocBundles", Collections.singletonList(new JavadocBundle(options, null)));
+        // the taglet class does not exist, only the options are of interest
+        setVariableValueToObject(mojo, "failOnError", false);
+
+        mojo.execute();
+
+        assertThat(new File(mojo.getPluginReportOutputDirectory(), "options"))
+                .content()
+                .containsPattern("-taglet\\R'org.example.BundleTaglet'");
     }
 
     /**
