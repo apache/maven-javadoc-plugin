@@ -37,7 +37,6 @@ under the License.
           <outputDirectory>${basedir}/target/site</outputDirectory>
           <javadocDirectory>${basedir}/src/main/javadoc</javadocDirectory>
           <breakiterator>false</breakiterator>
-          <old>false</old>
           <show>protected</show>
           <quiet>true</quiet>
           <verbose>false</verbose>

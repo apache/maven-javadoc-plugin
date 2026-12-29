@@ -43,7 +43,6 @@ under the License.
             <version>1.0</version>
           </tagletArtifact>
           <breakiterator>false</breakiterator>
-          <old>false</old>
           <show>protected</show>
           <quiet>true</quiet>
           <verbose>false</verbose>

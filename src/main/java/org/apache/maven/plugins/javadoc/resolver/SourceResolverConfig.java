@@ -84,24 +84,8 @@ public class SourceResolverConfig {
     /**
      * @return {@link SourceResolverConfig}
      */
-    public SourceResolverConfig withoutCompileSources() {
-        compileSourceIncluded = false;
-        return this;
-    }
-
-    /**
-     * @return {@link SourceResolverConfig}
-     */
     public SourceResolverConfig withTestSources() {
         testSourceIncluded = true;
-        return this;
-    }
-
-    /**
-     * @return {@link SourceResolverConfig}
-     */
-    public SourceResolverConfig withoutTestSources() {
-        testSourceIncluded = false;
         return this;
     }
 

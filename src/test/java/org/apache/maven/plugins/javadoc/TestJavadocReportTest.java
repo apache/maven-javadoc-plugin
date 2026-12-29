@@ -19,6 +19,8 @@
 package org.apache.maven.plugins.javadoc;
 
 import java.io.File;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Collections;
 
 import org.apache.maven.api.plugin.testing.Basedir;
@@ -55,13 +57,13 @@ public class TestJavadocReportTest {
 
         mojo.execute();
 
-        File generatedFile = new File(getBasedir(), "/target/site/testapidocs/maven/AppTest.html");
+        Path generatedFile = Paths.get(getBasedir()).resolve("target/site/testapidocs/maven/AppTest.html");
         assertThat(generatedFile).exists();
 
         // -classpath
         // '/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/target/test/unit/test-javadoc-test/target/classes:/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/target/test/unit/test-javadoc-test/target/test-classes:/Users/slawomir.jaranowski/repos/apache/maven-javadoc-plugin/src/test/resources/unit/test-javadoc-test/junit/junit/3.8.1/junit-3.8.1.jar'
 
-        File options = new File(getBasedir(), "/target/site/testapidocs/options");
+        Path options = Paths.get(getBasedir()).resolve("target/site/testapidocs/options");
         assertThat(options).content().contains("test-dependency-1.2.3.jar");
     }
 }
