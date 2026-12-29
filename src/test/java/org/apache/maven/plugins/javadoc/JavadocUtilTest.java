@@ -777,6 +777,30 @@ class JavadocUtilTest {
     }
 
     @Test
+    void quotedArgumentEscapesBackslashesBeforeQuotes() {
+        assertEquals("'It\\'s'", JavadocUtil.quotedArgument("It's"));
+        assertEquals("'It\\\\\\'s'", JavadocUtil.quotedArgument("It\\'s"));
+        assertEquals("'C:\\docs\\\\'", JavadocUtil.quotedArgument("C:\\docs\\"));
+        assertEquals("'C:\\\\docs\\\\'", JavadocUtil.quotedArgument("C:\\\\docs\\\\"));
+        assertEquals("'a\\\\\\'b'", JavadocUtil.quotedArgument("a\\\\'b"));
+        assertEquals("'ab'", JavadocUtil.quotedArgument("a\rb"));
+    }
+
+    @Test
+    void quotedPathArgumentEscapesLineBreaks() {
+        assertEquals("'a\\nb\\rc'", JavadocUtil.quotedPathArgument("a\nb\rc"));
+        assertEquals("'it\\'s\\nb'", JavadocUtil.quotedPathArgument("it's\nb"));
+    }
+
+    @Test
+    void escapeDoubleQuotedKeepsEscapedCharacters() {
+        assertEquals("a \\\"b\\\" c", JavadocUtil.escapeDoubleQuoted("a \"b\" c"));
+        assertEquals("a \\\"b\\\" c", JavadocUtil.escapeDoubleQuoted("a \\\"b\\\" c"));
+        assertEquals("a\\\\", JavadocUtil.escapeDoubleQuoted("a\\"));
+        assertEquals("a\nb", JavadocUtil.escapeDoubleQuoted("a\nb"));
+    }
+
+    @Test
     void testToList() {
         String value = "     *.internal:org.acme.exclude1.*:\n       org.acme.exclude2\n       ";
         List<String> values = JavadocUtil.toList(value);
