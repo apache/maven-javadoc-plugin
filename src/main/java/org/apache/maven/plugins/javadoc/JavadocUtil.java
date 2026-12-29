@@ -211,7 +211,7 @@ public class JavadocUtil {
     /**
      * Convenience method to wrap a command line option-argument in single quotes (i.e. <code>'</code>). Intended for values which
      * may contain whitespace. <br>
-     * Line feeds (i.e. <code>\n</code>) are replaced with spaces, and single quotes are backslash escaped.
+     * Lines are trimmed and joined, and single quotes are backslash escaped.
      *
      * @param value the option-argument
      * @return quoted option-argument
@@ -222,11 +222,13 @@ public class JavadocUtil {
         }
         String arg = value;
 
-        List<String> list = Arrays.stream(arg.split("\n")).map(String::trim).collect(Collectors.toList());
+        List<String> list = Arrays.stream(arg.split("[\r\n]")).map(String::trim).collect(Collectors.toList());
         arg = String.join("", list);
 
         if (arg != null && !arg.isEmpty()) {
-            arg = arg.replace("'", "\\'");
+            // an unpaired backslash would escape the quote that follows it, also the closing one
+            arg = arg.replaceAll("(?<!\\\\)((?:\\\\\\\\)*)\\\\(?='|\\z)", "$1\\\\\\\\")
+                    .replace("'", "\\'");
             arg = "'" + arg + "'";
         }
 
@@ -262,9 +264,33 @@ public class JavadocUtil {
             } else {
                 path = "'" + path + "'";
             }
+            // a line break ends the argument, even inside quotes
+            path = path.replace("\n", "\\n").replace("\r", "\\r");
         }
 
         return path;
+    }
+
+    /**
+     * Escapes a value for use inside a double quoted option-argument. A character that is already escaped is kept, and
+     * so are line breaks.
+     *
+     * @param value the value, not null
+     * @return the escaped value
+     */
+    static String escapeDoubleQuoted(String value) {
+        StringBuilder escaped = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length() && "\r\n".indexOf(value.charAt(i + 1)) < 0) {
+                escaped.append(c).append(value.charAt(++i));
+            } else if (c == '\\' || c == '"') {
+                escaped.append('\\').append(c);
+            } else {
+                escaped.append(c);
+            }
+        }
+        return escaped.toString();
     }
 
     /**

@@ -769,7 +769,10 @@ class JavadocReportTest {
         Path app = new File(getBasedir(), "/target/site/apidocs/tag/test/App.html").toPath();
         assertThat(app).exists();
         String readed = readFile(app);
-        assertThat(readed).contains(">To do something:</").contains(">Generator Class:</");
+        assertThat(readed).contains(">To do \"something\", later:</").contains(">Generator Class:</");
+
+        String options = readFile(new File(mojo.getPluginReportOutputDirectory(), "options").toPath());
+        assertThat(options).contains("'Samples, \"tags\"' 'tag.*'");
 
         // In javadoc-options-javadoc-resources.xml tag 'version' has only a name,
         // which is not enough for Java 11 anymore
