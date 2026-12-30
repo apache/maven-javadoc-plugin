@@ -115,6 +115,8 @@ under the License.
   <properties>
     <!-- 1.1.2 reads JDK 28 class files (ASM 9.11.1); drop with maven-parent 51 -->
     <version.sisu-maven-plugin>1.1.2</version.sisu-maven-plugin>
+    <!-- Remove invoker-version with next parent update -->
+    <version.maven-invoker-plugin>3.11.0</version.maven-invoker-plugin>
     <invokerGroovyVersion>6.0.2</invokerGroovyVersion>
     <mavenVersion>3.9.16</mavenVersion>
     <doxiaSitetoolsVersion>2.2.0</doxiaSitetoolsVersion>
@@ -439,7 +441,6 @@ under the License.
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-invoker-plugin</artifactId>
-            <version>3.10.1</version>
             <configuration>
               <localRepositoryPath>${project.build.directory}/local-repo</localRepositoryPath>
               <projectsDirectory>src/it/projects</projectsDirectory>
