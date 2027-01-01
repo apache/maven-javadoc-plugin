@@ -102,6 +102,43 @@ public class TestJavadocReportTest {
     @Test
     @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
     @Basedir("/unit/test-javadoc-test")
+    void fileUrlOfflineLinkToMainJavadocReplacesAutomaticLink(TestJavadocReport mojo) throws Exception {
+        reports = Files.createDirectory(reports.resolve("with space"));
+        String location = createJavadoc("apidocs", "main").toUri().toString();
+        assertThat(location).startsWith("file:").contains("with%20space");
+
+        executeWithOfflineLink(mojo, location);
+
+        assertThat(mojo.links).isEmpty();
+        assertThat(options()).content().contains("-linkoffline", "'https://example.org/main'");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void fileUrlOfflineLinkWithRelativeUrlKeepsAutomaticLink(TestJavadocReport mojo) throws Exception {
+        String location = createJavadoc("apidocs", "main").toUri().toString();
+
+        executeWithOfflineLink(mojo, "../apidocs", location);
+
+        assertThat(mojo.links).containsExactly("../apidocs");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
+    void malformedFileUrlOfflineLinkKeepsAutomaticLink(TestJavadocReport mojo) throws Exception {
+        createJavadoc("apidocs", "main");
+
+        executeWithOfflineLink(mojo, "file:///%zz/apidocs");
+
+        assertThat(mojo.links).containsExactly("../apidocs");
+        assertThat(options()).content().doesNotContain("https://example.org/main");
+    }
+
+    @Test
+    @InjectMojo(goal = "test-javadoc", pom = "test-javadoc-test-plugin-config.xml")
+    @Basedir("/unit/test-javadoc-test")
     void offlineLinkToOtherJavadocKeepsAutomaticLink(TestJavadocReport mojo) throws Exception {
         createJavadoc("apidocs", "main");
         Path other = createJavadoc("other", "main");
@@ -145,8 +182,12 @@ public class TestJavadocReportTest {
     }
 
     private void executeWithOfflineLink(TestJavadocReport mojo, String location) throws Exception {
+        executeWithOfflineLink(mojo, "https://example.org/main", location);
+    }
+
+    private void executeWithOfflineLink(TestJavadocReport mojo, String url, String location) throws Exception {
         OfflineLink offlineLink = new OfflineLink();
-        offlineLink.setUrl("https://example.org/main");
+        offlineLink.setUrl(url);
         offlineLink.setLocation(location);
         setVariableValueToObject(mojo, "offlineLinks", new OfflineLink[] {offlineLink});
         mojo.setReportOutputDirectory(reports.toFile());

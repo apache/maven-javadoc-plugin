@@ -1175,6 +1175,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * <br/>
      * <b>Note</b>: if {@link #detectOfflineLinks} is defined, the offline links between the project modules are
      * automatically added if the goal is calling in a non-aggregator way.
+     * <br/>
+     * In test Javadoc, an <code>offlineLink</code> whose <code>location</code> is the main <code>apidocs</code>
+     * directory replaces the automatic <code>../apidocs</code> link.
      * @see OfflineLink
      * @see <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html#additional-options-provided-by-the-standard-doclet">Doclet option linkoffline</a>
      */
@@ -3539,20 +3542,26 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                 continue;
             }
 
-            File dir = new File(location);
-            if (!dir.isAbsolute()) {
-                dir = new File(javadocOutputDirectory, location);
-            }
-
             try {
+                boolean fileUrl = location.toLowerCase(Locale.ENGLISH).startsWith("file:");
+                if (fileUrl && !URI.create(url).isAbsolute()) {
+                    // Javadoc creates wrong links for a relative url if the location is a URL
+                    continue;
+                }
+
+                File dir = fileUrl ? toFile(new URL(location)) : new File(location);
+                if (!dir.isAbsolute()) {
+                    dir = new File(javadocOutputDirectory, location);
+                }
+
                 if (dir.isDirectory()
                         && directory.isDirectory()
                         && Files.isSameFile(dir.toPath(), directory.toPath())
                         && isValidJavadocLink(location, false)) {
                     return true;
                 }
-            } catch (IOException e) {
-                getLog().debug("Could not compare " + dir + " with " + directory, e);
+            } catch (IOException | IllegalArgumentException e) {
+                getLog().debug("Could not compare " + location + " with " + directory, e);
             }
         }
         return false;
