@@ -1176,6 +1176,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * <br/>
      * <b>Note</b>: if {@link #detectOfflineLinks} is defined, the offline links between the project modules are
      * automatically added if the goal is calling in a non-aggregator way.
+     * <br/>
+     * In test Javadoc, an <code>offlineLink</code> whose <code>location</code> is the main <code>apidocs</code>
+     * directory replaces the automatic <code>../apidocs</code> link.
      * @see OfflineLink
      * @see <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html#additional-options-provided-by-the-standard-doclet">Doclet option linkoffline</a>
      */
@@ -3512,6 +3515,52 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     true,
                     false);
         }
+    }
+
+    /**
+     * @param link a path relative to the output directory, not null
+     * @return <code>true</code> if a valid offline link with the same directory as its location is configured
+     */
+    boolean hasOfflineLinkTo(String link) {
+        if (offlineLinks == null) {
+            return false;
+        }
+
+        File javadocOutputDirectory = new File(getPluginReportOutputDirectory());
+        // a path like ../apidocs can only be resolved if the output directory exists
+        javadocOutputDirectory.mkdirs();
+        File directory = new File(javadocOutputDirectory, link);
+
+        for (OfflineLink offlineLink : offlineLinks) {
+            String url = offlineLink.getUrl();
+            String location = offlineLink.getLocation();
+            if (url == null || url.isEmpty() || location == null || location.isEmpty()) {
+                continue;
+            }
+
+            try {
+                boolean fileUrl = location.toLowerCase(Locale.ENGLISH).startsWith("file:");
+                if (fileUrl && !URI.create(url).isAbsolute()) {
+                    // Javadoc creates wrong links for a relative url if the location is a URL
+                    continue;
+                }
+
+                File dir = fileUrl ? toFile(new URL(location)) : new File(location);
+                if (!dir.isAbsolute()) {
+                    dir = new File(javadocOutputDirectory, location);
+                }
+
+                if (dir.isDirectory()
+                        && directory.isDirectory()
+                        && Files.isSameFile(dir.toPath(), directory.toPath())
+                        && isValidJavadocLink(location, false)) {
+                    return true;
+                }
+            } catch (IOException | IllegalArgumentException e) {
+                getLog().debug("Could not compare " + location + " with " + directory, e);
+            }
+        }
+        return false;
     }
 
     private Set<OfflineLink> getOfflineLinks() throws MavenReportException {
