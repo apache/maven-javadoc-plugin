@@ -70,3 +70,5 @@ formatting changes out of functional pull requests, and see the
 [guide to helping with Maven](https://maven.apache.org/guides/development/guide-helping.html)
 for more. Contributors who send more than the occasional patch are asked to
 file an [Apache Individual Contributor License Agreement](https://www.apache.org/licenses/#clas).
+
+See [AGENTS.md](AGENTS.md) for project-specific regression checks.
