@@ -55,6 +55,7 @@ import org.codehaus.plexus.archiver.ArchiverException;
 import org.codehaus.plexus.archiver.UnArchiver;
 import org.codehaus.plexus.archiver.manager.ArchiverManager;
 import org.codehaus.plexus.archiver.manager.NoSuchArchiverException;
+import org.codehaus.plexus.components.io.fileselectors.FileSelector;
 import org.codehaus.plexus.util.xml.pull.XmlPullParserException;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RepositorySystemSession;
@@ -344,12 +345,7 @@ public final class ResourceResolver {
             }
 
             try {
-                final UnArchiver unArchiver = archiverManager.getUnArchiver(a.getExtension());
-
-                unArchiver.setDestDirectory(d);
-                unArchiver.setSourceFile(resolvedArtifact.getFile());
-
-                unArchiver.extract();
+                unpack(archiverManager.getUnArchiver(a.getExtension()), resolvedArtifact.getFile(), d);
 
                 result.add(d.toPath().toAbsolutePath());
             } catch (final NoSuchArchiverException e) {
@@ -367,6 +363,18 @@ public final class ResourceResolver {
         }
 
         return result;
+    }
+
+    /**
+     * Unpacks sources or Javadoc resources. Symbolic links are left out, because the files they point to would be
+     * copied into the documentation.
+     */
+    static void unpack(UnArchiver unArchiver, File file, File directory) throws ArchiverException {
+        unArchiver.setDestDirectory(directory);
+        unArchiver.setSourceFile(file);
+        unArchiver.setFileSelectors(new FileSelector[] {fileInfo -> !fileInfo.isSymbolicLink()});
+
+        unArchiver.extract();
     }
 
     private static Collection<Path> resolveFromProject(

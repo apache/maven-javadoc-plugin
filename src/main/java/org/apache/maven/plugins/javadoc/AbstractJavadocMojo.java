@@ -113,6 +113,7 @@ import org.codehaus.plexus.archiver.ArchiverException;
 import org.codehaus.plexus.archiver.UnArchiver;
 import org.codehaus.plexus.archiver.manager.ArchiverManager;
 import org.codehaus.plexus.archiver.manager.NoSuchArchiverException;
+import org.codehaus.plexus.components.io.fileselectors.FileSelector;
 import org.codehaus.plexus.components.io.fileselectors.IncludeExcludeFileSelector;
 import org.codehaus.plexus.languages.java.jpms.JavaModuleDescriptor;
 import org.codehaus.plexus.languages.java.jpms.LocationManager;
@@ -2594,16 +2595,22 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @throws MavenReportException when artifact could not be resolved
      */
     public Artifact resolveDependency(Dependency dependency) throws MavenReportException {
-        ArtifactTypeRegistry registry = RepositoryUtils.newArtifactTypeRegistry(artifactHandlerManager);
-        ArtifactRequest req = new ArtifactRequest(
-                RepositoryUtils.toDependency(dependency, registry).getArtifact(),
-                project.getRemoteProjectRepositories(),
-                null);
         try {
+            ArtifactTypeRegistry registry = RepositoryUtils.newArtifactTypeRegistry(artifactHandlerManager);
+            ArtifactRequest req = new ArtifactRequest(
+                    RepositoryUtils.toDependency(dependency, registry).getArtifact(),
+                    project.getRemoteProjectRepositories(),
+                    null);
             ArtifactResult resolutionResult = repoSystem.resolveArtifact(repoSession, req);
             return RepositoryUtils.toArtifact(resolutionResult.getArtifact());
-        } catch (ArtifactResolutionException e) {
-            throw new MavenReportException("artifact resolver problem - " + e.getMessage(), e);
+        } catch (ArtifactResolutionException | IllegalArgumentException e) {
+            // An undefined version property can leave a null version. During resolution,
+            // Maven's ReactorReader rejects it via ArtifactUtils.key before Resolver can wrap it
+            // in an ArtifactResolutionException.
+            throw new MavenReportException(
+                    "Could not resolve additional dependency " + dependency.getGroupId() + ":"
+                            + dependency.getArtifactId() + ":" + dependency.getVersion() + " - " + e.getMessage(),
+                    e);
         }
     }
 
@@ -2981,7 +2988,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         return StringUtils.join(pathParts, File.pathSeparator);
     }
 
-    private Set<String> collectLinks() throws MavenReportException {
+    private Set<String> collectLinks(Set<String> offlineLinkUrls) throws MavenReportException {
         Set<String> links = new LinkedHashSet<>();
 
         addFromBundles(links, JavadocOptions::getLinks);
@@ -2990,8 +2997,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             links.addAll(this.links);
         }
 
-        links.addAll(getDependenciesLinks());
+        links.addAll(getDependenciesLinks(offlineLinkUrls));
 
+        links.removeIf(link -> offlineLinkUrls.contains(cleanUrl(link)));
         return followLinks(links);
     }
 
@@ -3489,35 +3497,23 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * in the project.
      *
      * @param arguments a list of arguments, not null
-     * @throws MavenReportException if any
+     * @param offlineLinksList the validated offline links
      * @see #offlineLinks
      * @see #getModulesLinks()
      * @see <a href="https://docs.oracle.com/javase/7/docs/technotes/tools/windows/javadoc.html#package-list">package-list spec</a>
      */
-    private void addLinkofflineArguments(List<String> arguments, Set<OfflineLink> offlineLinksList)
-            throws MavenReportException {
+    private void addLinkofflineArguments(List<String> arguments, Set<OfflineLink> offlineLinksList) {
         for (OfflineLink offlineLink : offlineLinksList) {
-            String url = offlineLink.getUrl();
-            if (url == null || url.isEmpty()) {
-                continue;
-            }
-            url = cleanUrl(url);
-
-            String location = offlineLink.getLocation();
-            if (location == null || location.isEmpty()) {
-                continue;
-            }
-            if (isValidJavadocLink(location, false)) {
-                // Use splitValue=false to prevent tokenizing on commas,
-                // since -linkoffline takes exactly one URL and one location (single path, not a list).
-                // JDK 11 misparses comma-containing paths in argument files when they are split.
-                addArgIfNotEmpty(
-                        arguments,
-                        "-linkoffline",
-                        JavadocUtil.quotedPathArgument(url) + " " + JavadocUtil.quotedPathArgument(location),
-                        true,
-                        false);
-            }
+            // Use splitValue=false to prevent tokenizing on commas,
+            // since -linkoffline takes exactly one URL and one location (single path, not a list).
+            // JDK 11 misparses comma-containing paths in argument files when they are split.
+            addArgIfNotEmpty(
+                    arguments,
+                    "-linkoffline",
+                    JavadocUtil.quotedPathArgument(cleanUrl(offlineLink.getUrl())) + " "
+                            + JavadocUtil.quotedPathArgument(offlineLink.getLocation()),
+                    true,
+                    false);
         }
     }
 
@@ -3571,6 +3567,9 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         Set<OfflineLink> offlineLinksList = collectOfflineLinks();
 
         offlineLinksList.addAll(getModulesLinks());
+        offlineLinksList.removeIf(link -> StringUtils.isEmpty(link.getUrl())
+                || StringUtils.isEmpty(link.getLocation())
+                || !isValidJavadocLink(link.getLocation(), false));
 
         return offlineLinksList;
     }
@@ -3591,11 +3590,22 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @param arguments a list of arguments, not null
      * @throws MavenReportException issue while generating report
      * @see #detectLinks
-     * @see #getDependenciesLinks()
+     * @see #getDependenciesLinks(Set)
      * @see <a href="https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html#standard-doclet-options">link option</a>
      */
-    private void addLinkArguments(List<String> arguments) throws MavenReportException {
-        Set<String> links = collectLinks();
+    private void addLinkArguments(List<String> arguments, Set<OfflineLink> offlineLinksList)
+            throws MavenReportException {
+        Set<String> offlineLinkUrls = new HashSet<>();
+        if (offlineLinks != null) {
+            // Detected module links for test Javadoc only cover test packages.
+            for (OfflineLink offlineLink : offlineLinks) {
+                if (offlineLinksList.contains(offlineLink)) {
+                    offlineLinkUrls.add(cleanUrl(offlineLink.getUrl()));
+                }
+            }
+        }
+
+        Set<String> links = collectLinks(offlineLinkUrls);
 
         for (String link : links) {
             if (link == null || link.isEmpty()) {
@@ -3757,10 +3767,10 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             unArchiver.setSourceFile(artifact.getFile());
             unArchiver.setDestDirectory(anOutputDirectory);
             // remove the META-INF directory from resource artifact
-            IncludeExcludeFileSelector[] selectors =
-                    new IncludeExcludeFileSelector[] {new IncludeExcludeFileSelector()};
-            selectors[0].setExcludes(new String[] {"META-INF/**"});
-            unArchiver.setFileSelectors(selectors);
+            IncludeExcludeFileSelector selector = new IncludeExcludeFileSelector();
+            selector.setExcludes(new String[] {"META-INF/**"});
+            // and symbolic links, because the files they point to would become part of the documentation
+            unArchiver.setFileSelectors(new FileSelector[] {selector, fileInfo -> !fileInfo.isSymbolicLink()});
 
             getLog().debug("Extracting contents of resources artifact: " + artifact.getArtifactId());
             try {
@@ -4039,11 +4049,19 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
             throws MavenReportException {
         Path packagesFile = javadocOutputDirectory.toPath().resolve(PACKAGES_FILE_NAME);
 
+        // package names are directory names: javadoc has to report one with a space instead of splitting it
+        List<String> lines = new ArrayList<>();
+        for (String packageName : packageNames) {
+            lines.add(
+                    StringUtils.containsWhitespace(packageName) || StringUtils.containsAny(packageName, "'\"")
+                            ? JavadocUtil.quotedArgument(packageName)
+                            : packageName);
+        }
+
         try {
             Files.write(
                     packagesFile,
-                    StringUtils.join(packageNames.iterator(), System.lineSeparator())
-                            .getBytes(EncodingUtils.getExpectedEncoding()));
+                    String.join(System.lineSeparator(), lines).getBytes(EncodingUtils.getExpectedEncoding()));
         } catch (IOException e) {
             throw new MavenReportException(
                     "Unable to write '" + packagesFile.getFileName() + "' temporary file for command execution", e);
@@ -4455,7 +4473,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
         addArgIfNotEmpty(arguments, "-subpackages", subpackages);
 
         // [MJAVADOC-497] must be after sourcepath is recalculated, since getExcludedPackages() depends on it
-        addArgIfNotEmpty(arguments, "-exclude", getExcludedPackages(sourcePaths));
+        addArgIfNotEmpty(
+                arguments, "-exclude", JavadocUtil.quotedArgument(getExcludedPackages(sourcePaths)), false, false);
 
         addArgIf(arguments, verbose, "-verbose");
 
@@ -4600,7 +4619,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
         addArgIf(arguments, keywords, "-keywords");
 
-        addLinkArguments(arguments);
+        addLinkArguments(arguments, offlineLinks);
 
         addLinkofflineArguments(arguments, offlineLinks);
 
@@ -4654,10 +4673,11 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
         addArgIfNotEmpty(arguments, "-subpackages", subpackages);
 
-        addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(taglet));
+        addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(taglet), false, false);
         addTaglets(arguments);
-        addTagletsFromTagletArtifacts(arguments);
-        addArgIfNotEmpty(arguments, "-tagletpath", JavadocUtil.quotedPathArgument(getTagletPath()));
+        String tagletPath = getTagletPath();
+        addTagletsFromTagletArtifacts(arguments, tagletPath);
+        addArgIfNotEmpty(arguments, "-tagletpath", JavadocUtil.quotedPathArgument(tagletPath), false, false);
 
         addTags(arguments);
 
@@ -4690,12 +4710,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     getLog().warn("A group option is empty. Ignore this option.");
                 }
             } else {
-                String groupTitle = group.getTitle().replace(",", "&#44;");
                 addArgIfNotEmpty(
                         arguments,
                         "-group",
-                        JavadocUtil.quotedArgument(groupTitle) + " " + JavadocUtil.quotedArgument(group.getPackages()),
-                        true);
+                        JavadocUtil.quotedArgument(group.getTitle())
+                                + " "
+                                + JavadocUtil.quotedArgument(group.getPackages()),
+                        true,
+                        false);
             }
         }
     }
@@ -4720,15 +4742,18 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     getLog().warn("A tag name is empty. Ignore this option.");
                 }
             } else {
-                String value = "\"" + tag.getName();
+                String value =
+                        "\"" + JavadocUtil.escapeDoubleQuoted(tag.getName()).replaceAll("\\R", " ");
                 if (tag.getPlacement() != null && !tag.getPlacement().isEmpty()) {
-                    value += ":" + tag.getPlacement().replaceAll("\\R", lineSeparator);
+                    value += ":"
+                            + JavadocUtil.escapeDoubleQuoted(tag.getPlacement()).replaceAll("\\R", lineSeparator);
                     if (tag.getHead() != null && !tag.getHead().isEmpty()) {
-                        value += ":" + tag.getHead().replaceAll("\\R", lineSeparator);
+                        value += ":"
+                                + JavadocUtil.escapeDoubleQuoted(tag.getHead()).replaceAll("\\R", lineSeparator);
                     }
                 }
                 value += "\"";
-                addArgIfNotEmpty(arguments, "-tag", value);
+                addArgIfNotEmpty(arguments, "-tag", value, false, false);
             }
         }
     }
@@ -4748,7 +4773,8 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     getLog().warn("A taglet option is empty. Ignore this option.");
                 }
             } else {
-                addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(taglet1.getTagletClass()));
+                addArgIfNotEmpty(
+                        arguments, "-taglet", JavadocUtil.quotedArgument(taglet1.getTagletClass()), false, false);
             }
         }
     }
@@ -4757,10 +4783,11 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * Auto-detect taglets class name from <code>tagletArtifacts</code> and add them to arguments.
      *
      * @param arguments not null
+     * @param tagletPath the path with the taglets and their dependencies, may be empty
      * @throws MavenReportException if any
-     * @see JavadocUtil#getTagletClassNames(File)
+     * @see JavadocUtil#getTagletClassNames(File, String...)
      */
-    private void addTagletsFromTagletArtifacts(List<String> arguments) throws MavenReportException {
+    private void addTagletsFromTagletArtifacts(List<String> arguments, String tagletPath) throws MavenReportException {
         Set<TagletArtifact> tArtifacts = new LinkedHashSet<>();
         if (tagletArtifacts != null && tagletArtifacts.length > 0) {
             tArtifacts.addAll(Arrays.asList(tagletArtifacts));
@@ -4801,7 +4828,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
 
             List<String> tagletClasses;
             try {
-                tagletClasses = JavadocUtil.getTagletClassNames(new File(tagletJar));
+                tagletClasses = JavadocUtil.getTagletClassNames(new File(tagletJar), JavadocUtil.splitPath(tagletPath));
             } catch (IOException e) {
                 if (getLog().isWarnEnabled()) {
                     getLog().warn("Unable to auto-detect Taglet class names from '" + tagletJar
@@ -4820,20 +4847,20 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                     getLog().debug("ClassNotFoundException: " + e.getMessage(), e);
                 }
                 continue;
-            } catch (NoClassDefFoundError e) {
+            } catch (LinkageError e) {
                 if (getLog().isWarnEnabled()) {
                     getLog().warn("Unable to auto-detect Taglet class names from '" + tagletJar
                             + "'. Try to specify them with <taglets/>.");
                 }
                 if (getLog().isDebugEnabled()) {
-                    getLog().debug("NoClassDefFoundError: " + e.getMessage(), e);
+                    getLog().debug("LinkageError: " + e.getMessage(), e);
                 }
                 continue;
             }
 
             if (tagletClasses != null && !tagletClasses.isEmpty()) {
                 for (String tagletClass : tagletClasses) {
-                    addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(tagletClass));
+                    addArgIfNotEmpty(arguments, "-taglet", JavadocUtil.quotedArgument(tagletClass), false, false);
                 }
             }
         }
@@ -5325,13 +5352,14 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
     /**
      * Using Maven, a Javadoc link is given by <code>${project.url}/apidocs</code>.
      *
+     * @param offlineLinkUrls URLs covered by explicitly configured, valid offline links
      * @return the detected Javadoc links using the Maven conventions for all dependencies defined in the current
      *         project, or in every reactor project when aggregating, or an empty list.
      * @see #detectLinks
      * @see #isValidJavadocLink(String, boolean)
      * @since 2.6
      */
-    private List<String> getDependenciesLinks() {
+    private List<String> getDependenciesLinks(Set<String> offlineLinkUrls) {
         if (!detectLinks) {
             return Collections.emptyList();
         }
@@ -5378,7 +5406,7 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
                 }
             }
 
-            if (url != null && isValidJavadocLink(url, detected)) {
+            if (url != null && !offlineLinkUrls.contains(cleanUrl(url)) && isValidJavadocLink(url, detected)) {
                 getLog().debug("Added Javadoc link: " + url + " for " + artifact.getId());
 
                 dependenciesLinks.add(url);
@@ -5710,14 +5738,19 @@ public abstract class AbstractJavadocMojo extends AbstractMojo {
      * @return the javadoc link based on the project URL i.e. <code>${project.url}/apidocs</code>.
      * @since 2.6
      */
-    private static String getJavadocLink(MavenProject project) {
+    static String getJavadocLink(MavenProject project) {
         if (project.getUrl() == null) {
             return null;
         }
 
-        String url = cleanUrl(project.getUrl());
+        String url = project.getUrl();
+        // a path appended after the fragment is never sent to the server, so any such link could look valid
+        int fragment = url.indexOf('#');
+        if (fragment >= 0) {
+            url = url.substring(0, fragment);
+        }
 
-        return url + "/apidocs";
+        return cleanUrl(url) + "/apidocs";
     }
 
     /**
